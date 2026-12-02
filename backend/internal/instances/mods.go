@@ -66,7 +66,11 @@ func (m *Mods) List(instanceID string) ([]InstalledModRef, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scanInstalledModFiles(filepath.Join(inst.GameDir, "mods")), nil
+	for i := range inst.InstalledMods {
+		mod := &inst.InstalledMods[i]
+		enrichInstalledMod(filepath.Join(inst.GameDir, "mods", mod.Filename), mod)
+	}
+	return inst.InstalledMods, nil
 }
 
 func (m *Mods) SetEnabled(instanceID, filename string, enabled bool) ([]InstalledModRef, error) {

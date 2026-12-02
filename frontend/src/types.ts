@@ -512,6 +512,12 @@ export interface InstalledModRef {
   filename: string;
   size: number;
   enabled: boolean;
+  recognized?: boolean;
+  name?: string;
+  version?: string;
+  description?: string;
+  authors?: string[];
+  icon_data_url?: string;
 }
 
 export interface ResourcePackRef {

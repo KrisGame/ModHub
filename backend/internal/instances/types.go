@@ -46,9 +46,15 @@ type LaunchSettings struct {
 
 // InstalledModRef holds basic metadata about a detected mod file inside minecraft/mods/.
 type InstalledModRef struct {
-	Filename string `json:"filename"`
-	Size     int64  `json:"size"`
-	Enabled  bool   `json:"enabled"`
+	Filename    string   `json:"filename"`
+	Size        int64    `json:"size"`
+	Enabled     bool     `json:"enabled"`
+	Recognized  bool     `json:"recognized,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	Version     string   `json:"version,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Authors     []string `json:"authors,omitempty"`
+	IconDataURL string   `json:"icon_data_url,omitempty"`
 }
 
 // IntegrityIssue distinguishes missing installable components from actual profile corruption.

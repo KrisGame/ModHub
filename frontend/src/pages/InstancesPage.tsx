@@ -5,6 +5,8 @@ import { CustomSelect, type CustomSelectOption } from "../components/CustomSelec
 import { INSTANCE_ICON_PRESETS, InstanceIcon } from "../components/InstanceIcon";
 import { InstanceConsoleTab, processStateMeta } from "../components/InstanceConsoleTab";
 import { InstanceVersionsTab } from "../components/InstanceVersionsTab";
+import { InstalledModDetailsModal } from "../components/InstalledModDetailsModal";
+import { InstalledModIcon, installedModTitle } from "../components/InstalledModIcon";
 import { CreateInstanceModal, DeleteInstanceModal, DuplicateInstanceModal } from "../components/InstanceModals";
 import { ImportModpackModal } from "../components/ImportModpackModal";
 import { ExportModpackModal } from "../components/ExportModpackModal";
@@ -195,6 +197,15 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [busyUpdatingMods, setBusyUpdatingMods] = useState<Set<string>>(() => new Set());
   const [selectedMods, setSelectedMods] = useState<Set<string>>(() => new Set());
+  const [openedMod, setOpenedMod] = useState<InstalledModRef | null>(null);
+  const [confirmDeleteMod, setConfirmDeleteMod] = useState<string | null>(null);
+  const [confirmDeleteSelectedMods, setConfirmDeleteSelectedMods] = useState(false);
+
+  useEffect(() => {
+    setOpenedMod(null);
+    setConfirmDeleteMod(null);
+    setConfirmDeleteSelectedMods(false);
+  }, [selectedId, detailTab]);
 
   // Resource Packs state
   const [resourcePacks, setResourcePacks] = useState<ResourcePackRef[]>([]);
@@ -575,13 +586,13 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   const handleDeleteSelectedMods = async () => {
     if (!selected || selectedMods.size === 0) return;
     const targetId = selected.id;
-    if (!window.confirm(`Удалить выбранные моды (${selectedMods.size} шт.)?`)) return;
     setModsLoading(true);
     try {
       const res = await api.deleteMultipleInstanceMods(targetId, Array.from(selectedMods));
       if (isMountedRef.current && selectedIdRef.current === targetId) {
         setMods(Array.isArray(res) ? res : []);
         setSelectedMods(new Set());
+        setConfirmDeleteSelectedMods(false);
       }
       await onRefresh();
       onToast("Выбранные моды удалены", "ok");
@@ -1190,7 +1201,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
                     type="button"
                     className="btn btn-danger btn-xs"
                     disabled={modsLoading || selected.in_use}
-                    onClick={handleDeleteSelectedMods}
+                    onClick={() => setConfirmDeleteSelectedMods(true)}
                   >
                     Удалить выбранные ({selectedMods.size})
                   </button>
@@ -1208,6 +1219,16 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
               <div className="mh-info-callout">
                 Установка в профиль «{modInstallTarget.name}» — выберите мод в каталоге
                 <button type="button" className="btn btn-ghost btn-xs" onClick={onClearModInstall}>Отменить</button>
+              </div>
+            )}
+
+            {confirmDeleteSelectedMods && selectedMods.size > 0 && (
+              <div className="mh-mod-delete-confirm" role="group" aria-label="Подтверждение удаления выбранных модов">
+                <span>Удалить выбранные моды ({selectedMods.size} шт.) из профиля?</span>
+                <button type="button" className="btn btn-danger btn-xs" disabled={modsLoading || selected.in_use} onClick={() => void handleDeleteSelectedMods()}>
+                  Удалить выбранные
+                </button>
+                <button type="button" className="btn btn-ghost btn-xs" onClick={() => setConfirmDeleteSelectedMods(false)}>Отмена</button>
               </div>
             )}
 
@@ -1251,17 +1272,12 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
                           aria-label={`Выбрать ${mod.filename}`}
                         />
                       </label>
-                      <span className="mh-installed-mod-icon" aria-hidden="true">
-                        <svg viewBox="0 0 32 32" fill="none">
-                          <path d="m16 3 12 6.7v12.6L16 29 4 22.3V9.7L16 3Z" fill="currentColor" fillOpacity=".12" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-                          <path d="M16 3v13m0 0 12-6.3M16 16 4 9.7m12 6.3v13" stroke="currentColor" strokeWidth="1.55" strokeLinejoin="round" />
-                          <rect x="11.5" y="10.8" width="9" height="10.5" rx="1" fill="currentColor" fillOpacity=".19" stroke="currentColor" strokeWidth="1.4" />
-                          <path d="M14 13.5h4m-4 3h4m-4 3h2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-                        </svg>
-                      </span>
+                      <InstalledModIcon mod={mod} />
                       <div className="mh-installed-mod-info">
                         <div className="mh-installed-mod-title-line">
-                          <span className="mh-saved-name mono-num" title={mod.filename}>{mod.filename.replace(/\.jar(?:\.disabled)?$/i, "")}</span>
+                          <button type="button" className="mh-installed-mod-title-button" title={`Открыть мод ${installedModTitle(mod)}`} onClick={() => setOpenedMod(mod)}>
+                            {installedModTitle(mod)}
+                          </button>
                           {hasUpd && (
                             <span className="mh-installed-mod-update">
                               Обновление {upd.new_version_number || "доступно"}
@@ -1295,17 +1311,32 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
                         >
                           {busyMods.has(mod.filename) ? "Сохранение…" : mod.enabled ? "Отключить" : "Включить"}
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-xs"
-                          disabled={busyMods.has(mod.filename) || selected.in_use}
-                          onClick={() => {
-                            if (!window.confirm(`Удалить мод «${mod.filename}» из профиля?`)) return;
-                            void runModAction(mod.filename, () => api.deleteInstanceMod(selected.id, mod.filename), "Мод удалён");
-                          }}
-                        >
-                          Удалить
-                        </button>
+                        {confirmDeleteMod === mod.filename ? (
+                          <div className="mh-mod-delete-confirm is-row" role="group" aria-label={`Подтверждение удаления ${installedModTitle(mod)}`}>
+                            <span>Удалить из профиля?</span>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-xs"
+                              disabled={busyMods.has(mod.filename) || selected.in_use}
+                              onClick={() => {
+                                void runModAction(mod.filename, () => api.deleteInstanceMod(selected.id, mod.filename), "Мод удалён");
+                                setConfirmDeleteMod(null);
+                              }}
+                            >
+                              Подтвердить
+                            </button>
+                            <button type="button" className="btn btn-ghost btn-xs" onClick={() => setConfirmDeleteMod(null)}>Отмена</button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            disabled={busyMods.has(mod.filename) || selected.in_use}
+                            onClick={() => setConfirmDeleteMod(mod.filename)}
+                          >
+                            Удалить
+                          </button>
+                        )}
                       </div>
                     </article>
                   );
@@ -1322,6 +1353,8 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
             )}
           </section>
         )}
+
+        <InstalledModDetailsModal mod={openedMod} onClose={() => setOpenedMod(null)} />
 
         {detailTab === "resourcepacks" && (
           <section className="mh-panel">

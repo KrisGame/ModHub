@@ -14,6 +14,7 @@
 - The instance detail view now exposes version/loader management through the existing installer wizard, including version verification and activation. Creating a profile opens this setup screen, and Play routes unprepared profiles there instead of attempting launch.
 - Install progress now syncs from the backend queue in desktop and web modes. Revision guards prevent delayed queue reads from restoring completed installs; cancel errors and completion states are surfaced.
 - Installed mods now use a compact icon card with readable status and size; the shared ModHub mark is shown in the navigation rail and app chrome. `build/appicon.png`, Windows ICOs and tray icon share one visual, while direct Go builds embed the ICO resource through `scripts/dev/set-exe-icon.ps1`.
+- Installed mod rows now read Fabric, Quilt, Forge and NeoForge display metadata and safe embedded PNG/JPEG icons from each JAR. Clicking the name opens local mod details; unknown files use the placeholder. Single and bulk mod deletion use inline confirmation controls.
 
 ## Verification and next action
 
@@ -23,4 +24,5 @@
 - 2026-12-02: `node scripts/dev/smart-check.mjs --all --quiet` passed toolkit validation/regression tests, all Go tests, and the frontend TypeScript/Vite build after the instance version management and install-state changes. Native WebView2 UI smoke remains to be done.
 - 2026-12-02: `node scripts/dev/release-preflight.mjs --version 0.9.0` passed version metadata, full checks, Windows executable build, and packaged web smoke (health, SQLite schema, embedded frontend). Native WebView2 UI smoke remains separate.
 - 2026-12-02: Profile mod-card typecheck and production frontend build passed. Built a temporary Windows executable and verified the resource script embeds all seven icon sizes. Full Go tests were attempted but this sandbox reported unavailable DPAPI and a subprocess shutdown failure; `go test .` compiled the desktop package successfully.
+- 2026-12-02: Full `node scripts/dev/smart-check.mjs --all --quiet` passed after rerunning with approved Go-cache access: toolkit checks, all Go tests, TypeScript and Vite production build. JAR metadata fixture tests also passed independently; native WebView2 interaction was not manually exercised.
 - For the next release, run `node scripts/dev/release-preflight.mjs --version <version>` and verify the affected UI flow in WebView2 using a temporary data directory.

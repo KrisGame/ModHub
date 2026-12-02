@@ -713,6 +713,26 @@
   font-size: 14px;
   letter-spacing: -.01em;
 }
+.mh-installed-mod-title-button {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mh-installed-mod-title-button:hover { color: var(--text-link); text-decoration: underline; text-underline-offset: 3px; }
+.mh-installed-mod-title-button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 3px; border-radius: 3px; }
 .mh-installed-mod-meta {
   display: flex;
   align-items: center;
@@ -761,6 +781,112 @@
   gap: 7px;
   flex-wrap: wrap;
 }
+.mh-installed-mod-icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 4px;
+  border-radius: inherit;
+  object-fit: contain;
+  image-rendering: auto;
+}
+.mh-installed-mod-icon.is-large {
+  width: 76px;
+  height: 76px;
+  flex: 0 0 76px;
+  border-radius: 18px;
+}
+.mh-installed-mod-icon.is-large svg { width: 48px; height: 48px; }
+.mh-installed-mod-monogram {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -.04em;
+  text-shadow: 0 2px 8px rgba(0,0,0,.2);
+}
+.mh-mod-delete-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--status-err) 36%, var(--border-subtle));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--status-err) 8%, var(--bg-elevated));
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.mh-mod-delete-confirm > span { margin-right: auto; }
+.mh-mod-delete-confirm.is-row {
+  margin: 0;
+  padding: 5px;
+  justify-content: flex-end;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--status-err) 7%, var(--bg-page));
+}
+.mh-mod-delete-confirm.is-row > span { padding: 0 4px; }
+.mh-installed-mod-dialog { max-width: 620px; }
+.mh-installed-mod-dialog .modal-header { align-items: center; }
+.mh-installed-mod-dialog-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.mh-installed-mod-dialog-title { min-width: 0; }
+.mh-installed-mod-dialog-title .modal-title,
+.mh-installed-mod-dialog-title .modal-subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mh-installed-mod-dialog-body { display: flex; flex-direction: column; gap: 16px; }
+.mh-installed-mod-dialog-badges { display: flex; flex-wrap: wrap; gap: 8px; }
+.mh-installed-mod-detail-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 25px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 650;
+}
+.mh-installed-mod-detail-badge.is-known,
+.mh-installed-mod-detail-badge.is-enabled {
+  color: var(--status-ok);
+  border-color: color-mix(in srgb, var(--status-ok) 32%, var(--border-subtle));
+  background: color-mix(in srgb, var(--status-ok) 9%, var(--bg-page));
+}
+.mh-installed-mod-detail-badge.is-disabled {
+  color: var(--text-muted);
+}
+.mh-installed-mod-description {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mh-installed-mod-description.is-empty { color: var(--text-muted); font-style: italic; }
+.mh-installed-mod-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin: 0;
+}
+.mh-installed-mod-detail-grid > div {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+}
+.mh-installed-mod-detail-grid > div.is-wide { grid-column: 1 / -1; }
+.mh-installed-mod-detail-grid dt { margin-bottom: 5px; color: var(--text-muted); font-size: 11px; }
+.mh-installed-mod-detail-grid dd { margin: 0; color: var(--text-primary); font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
 
 .mh-roadmap-desc {
   margin: 0;
@@ -918,6 +1044,11 @@
     grid-column: 2 / -1;
     justify-content: flex-start;
   }
+  .mh-installed-mod-detail-grid { grid-template-columns: 1fr; }
+  .mh-installed-mod-detail-grid > div.is-wide { grid-column: auto; }
+  .mh-installed-mod-dialog-heading { gap: 10px; }
+  .mh-installed-mod-icon.is-large { width: 58px; height: 58px; flex-basis: 58px; border-radius: 15px; }
+  .mh-installed-mod-icon.is-large svg { width: 39px; height: 39px; }
 }
 
 
