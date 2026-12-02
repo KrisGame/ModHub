@@ -13,4 +13,4 @@ description: >-
    - Error propagation & context cancellation
    - Secret/security invariants (`oauth.go`, `vault.go`, `sanitize.go`, `urlsecurity.go`)
    - Duplicate code or bloated additions to `App.tsx` / `router.go`
-3. Run `node scripts/dev/smart-check.mjs --build` and report findings strictly by severity (`HIGH` / `MEDIUM` / `LOW`).
+3. Use verification results supplied with the diff. Run a focused check when needed to verify a finding. Report findings by severity (`HIGH` / `MEDIUM` / `LOW`).

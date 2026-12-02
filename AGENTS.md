@@ -14,8 +14,9 @@ ModHub is a hybrid desktop & web Minecraft mod/pack/instance launcher (`backend/
 
 ## QOL Dev Scripts (`scripts/dev/`)
 - `node scripts/dev/project-map.mjs` — refresh/print compact repo structure & dependency map
-- `node scripts/dev/context-pack.mjs --task <topic>` — emit minimal token-bounded file context
-- `node scripts/dev/smart-check.mjs [files...]` — run targeted Go + TS checks for changed scope
+- `node scripts/dev/context-pack.mjs --task <topic> [--symbol <name>]` — list scoped files or locate a declaration and related tests
+- `node scripts/dev/smart-check.mjs --quiet [files...]` — run targeted Go, TypeScript and toolkit checks with compact output
+- `node scripts/dev/release-preflight.mjs --version <version>` — verify release metadata, Windows build and packaged web startup
 - `node scripts/dev/git-checkpoint.mjs [label]` — create safe checkpoint (Git or `.modhub-dev/checkpoints/` snapshot)
 - `node scripts/dev/change-summary.mjs` — diff summary since last checkpoint
 - `node scripts/dev/token-report.mjs` — audit `.agents/` context/token budget

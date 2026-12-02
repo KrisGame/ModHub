@@ -8,8 +8,6 @@ description: >-
 # /test
 
 1. Determine scope via `node scripts/dev/change-summary.mjs`.
-2. Fast targeted pass: `node scripts/dev/smart-check.mjs --build`.
-3. Full verification (when core contracts changed or before release):
-   - Backend: `cd backend && go test ./...`
-   - Frontend: `cd frontend && npm run build`
-4. Report exact commands executed, pass/fail counts, skipped checks, and any failures verbatim.
+2. For focused verification, run `node scripts/dev/smart-check.mjs --quiet <changed-files>`. Use `--build` for a targeted production frontend build.
+3. For final full verification, use `node scripts/dev/smart-check.mjs --all --quiet`. If a full pass is the task, run it directly.
+4. Report the commands, pass/fail/skip results, and actionable error lines.

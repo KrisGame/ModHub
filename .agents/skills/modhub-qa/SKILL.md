@@ -12,12 +12,11 @@ Use when verifying ModHub changes, testing profile creation/launch flows, checki
 
 ## Verification Sequence
 1. Inspect delta: `node scripts/dev/change-summary.mjs`.
-2. Targeted test & typecheck: `node scripts/dev/smart-check.mjs --build`.
-3. Full backend verification when touching `container.go`, `storage/`, or shared `domain/`:
-   `cd backend && go test ./...`
-4. Full frontend verification:
-   `cd frontend && npm run build`
-5. Manual desktop/web smoke checks for touched flows:
-   - **Instances**: Create profile -> verify version/loader install -> mods/resourcepacks/shaders/worlds/settings/console tabs.
-   - **Launcher & Java**: Preflight check, JVM runtime selection in profile settings, smart crash diagnosis output (`launcher/crash_analyzer.go`).
-   - **Accounts & Downloads**: OAuth state updates UI immediately; finished downloads clean up reliably.
+2. Run `node scripts/dev/smart-check.mjs --quiet <changed-files>` for focused checks. Use `--all --quiet` once for the full check when required by the workflow.
+3. For a Windows release, use the [release preflight](../release-preflight/SKILL.md), which includes the full check and packaged web smoke.
+
+## Desktop/web smoke
+
+1. Use a temporary `MODHUB_DATA_DIR` with a disposable profile. Run the same touched action in native Wails and in `--web`. Use a free `PORT` for the web process and set `NO_BROWSER=1` and `NO_TRAY=1` for a scripted launch.
+2. Check the user-visible outcome and persisted state after a reload or restart. For packs, import a test archive and confirm export through the native picker or browser download. For downloads, check progress and terminal state. For launch, check preflight, console output and process status.
+3. Record an independent pass, failure or skip for each mode and identify any transport-specific mismatch. An HTTP health check covers packaged web startup. Native confirmation requires an actual WebView2 window.

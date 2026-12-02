@@ -76,8 +76,8 @@
       "backend/internal/modpacks/formats.go",
       "backend/internal/modpacks/security.go",
       "backend/internal/packio/packbuilder.go",
-      "frontend/src/hooks/useModpacks.ts",
-      "frontend/src/components/ImportModpackWizard.tsx"
+      "frontend/src/components/ImportModpackModal.tsx",
+      "frontend/src/components/ExportModpackModal.tsx"
     ],
     "runtime": [
       "backend/internal/runtime/manager.go",

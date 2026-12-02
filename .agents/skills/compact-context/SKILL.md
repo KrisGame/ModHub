@@ -7,7 +7,6 @@ description: >-
 
 # /compact-context
 
-1. Run `node scripts/dev/token-report.mjs` and `node scripts/dev/cleanup.mjs` (dry-run only).
-2. Update `.agents/memory/session-state.md` with concise bullet points of current progress, verified facts, and next steps (strictly zero keys/tokens/credentials).
-3. Update `.agents/memory/decisions.md` or `known-issues.md` only if new permanent invariants emerged.
-4. Recommend `/compact` to the user if the active chat conversation has grown long.
+1. Run `node scripts/dev/token-report.mjs` for a file-size estimate of context. For a repeated task, compare context-pack bytes, commands run and subagent calls against the same task and revision.
+2. Rewrite `.agents/memory/session-state.md` around the current baseline, verified checks, open issues and next action. Link to the relevant code or commit. Keep credentials and full logs out of memory.
+3. Record durable decisions in `decisions.md` and recurring issues in `known-issues.md` when applicable. Recommend `/compact` if the active chat has grown long.

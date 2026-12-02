@@ -1,22 +1,27 @@
 import fs from "node:fs";
 import path from "node:path";
-import { ROOT_DIR, getLatestCheckpoint, hasGit, runCmd, sha256File, walkFiles } from "./_lib.mjs";
+import { ROOT_DIR, getLatestCheckpoint, hasGit, isContextFile, runCmd, sha256File, walkFiles } from "./_lib.mjs";
 
 const rawArgs = process.argv.slice(2);
 const runAll = rawArgs.includes("--all");
 const runBuild = rawArgs.includes("--build");
+const quiet = rawArgs.includes("--quiet");
 const fileArgs = rawArgs.filter((a) => !a.startsWith("--"));
 
 function detectChangedFiles() {
   if (fileArgs.length > 0) return fileArgs.map((f) => f.replaceAll("\\", "/"));
 
   if (hasGit(ROOT_DIR)) {
-    const res = runCmd("git", ["status", "--porcelain"], ROOT_DIR);
+    const res = runCmd("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], ROOT_DIR);
     if (res.status === 0) {
-      return res.stdout
-        .split(/\r?\n/)
-        .map((l) => l.slice(3).trim().replaceAll("\\", "/"))
-        .filter(Boolean);
+      const entries = res.stdout.split("\0").filter(Boolean);
+      const files = [];
+      for (let index = 0; index < entries.length; index++) {
+        const entry = entries[index];
+        files.push(entry.slice(3));
+        if (/[RC]/.test(entry.slice(0, 2))) files.push(entries[++index]);
+      }
+      return files.filter(Boolean);
     }
   }
 
@@ -35,33 +40,100 @@ function detectChangedFiles() {
   return [];
 }
 
+function frontmatter(file) {
+  const content = fs.readFileSync(file, "utf8");
+  return content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1] || "";
+}
+
 function validateAgentsToolkit() {
   let ok = true;
+  const fail = (message) => {
+    console.error(`[FAIL] ${message}`);
+    ok = false;
+  };
   const skillsDir = path.join(ROOT_DIR, ".agents", "skills");
   if (fs.existsSync(skillsDir)) {
     for (const entry of fs.readdirSync(skillsDir)) {
       const skillFile = path.join(skillsDir, entry, "SKILL.md");
       if (!fs.existsSync(skillFile)) continue;
-      const content = fs.readFileSync(skillFile, "utf8");
-      const fm = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-      if (!fm || !/^name:\s*\S+/m.test(fm[1]) || !/^description:\s*\S+/m.test(fm[1])) {
-        console.error(`[FAIL] Invalid SKILL.md frontmatter: ${skillFile}`);
-        ok = false;
+      const meta = frontmatter(skillFile);
+      const name = meta.match(/^name:[ \t]*(\S+)[ \t]*$/m)?.[1];
+      if (name !== entry || !/^description:[ \t]*\S+/m.test(meta)) {
+        fail(`Invalid SKILL.md frontmatter: ${skillFile}`);
       }
     }
   }
+  const manifestPath = ".agents/memory/context-manifest.json";
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, manifestPath), "utf8"));
+    if (!manifest.domains || typeof manifest.domains !== "object" || Array.isArray(manifest.domains)) {
+      fail(`Invalid domains in ${manifestPath}`);
+    }
+    for (const [section, files] of Object.entries({
+      ...manifest.domains, alwaysReadMemory: manifest.alwaysReadMemory,
+    })) {
+      if (!Array.isArray(files) || files.length === 0) {
+        fail(`Expected a non-empty path list in ${manifestPath} (${section})`);
+        continue;
+      }
+      for (const file of files) {
+        if (typeof file !== "string" || !isContextFile(file) ||
+            !fs.statSync(path.join(ROOT_DIR, file), { throwIfNoEntry: false })?.isFile()) {
+          fail(`Missing or excluded context path in ${section}: ${JSON.stringify(file)}`);
+        }
+      }
+    }
+  } catch (error) {
+    fail(`Cannot validate ${manifestPath}: ${error.message}`);
+  }
+
+  for (const group of ["agents", "commands"]) {
+    const dir = path.join(ROOT_DIR, ".opencode", group);
+    if (!fs.existsSync(dir)) continue;
+    for (const name of fs.readdirSync(dir).filter((file) => file.endsWith(".md"))) {
+      const file = path.join(dir, name);
+      const rel = `.opencode/${group}/${name}`;
+      const meta = frontmatter(file);
+      if (!/^description:[ \t]*\S+/m.test(meta)) fail(`Missing description in ${rel}`);
+      if (group === "agents") {
+        if (!/^mode:[ \t]*subagent[ \t]*$/m.test(meta)) fail(`Missing subagent mode in ${rel}`);
+        if (!fs.existsSync(path.join(ROOT_DIR, ".agents", "agents", name))) fail(`Missing role definition for ${rel}`);
+        continue;
+      }
+      const body = fs.readFileSync(file, "utf8");
+      for (const [, skill] of body.matchAll(/Load the `([a-z0-9-]+)` skill/g)) {
+        if (!fs.existsSync(path.join(skillsDir, skill, "SKILL.md"))) fail(`Unknown skill ${skill} in ${rel}`);
+      }
+      const agent = meta.match(/^agent:[ \t]*([a-z0-9-]+)/m)?.[1];
+      if (agent && agent !== "modhub-orchestrator" &&
+          !fs.existsSync(path.join(ROOT_DIR, ".opencode", "agents", agent + ".md"))) {
+        fail(`Unknown agent ${agent} in ${rel}`);
+      }
+    }
+  }
+
   const scriptsDir = path.join(ROOT_DIR, "scripts", "dev");
   if (fs.existsSync(scriptsDir)) {
     for (const f of fs.readdirSync(scriptsDir).filter((x) => x.endsWith(".mjs"))) {
       const res = runCmd("node", ["--check", path.join(scriptsDir, f)], ROOT_DIR);
       if (res.status !== 0) {
-        console.error(`[FAIL] Syntax error in scripts/dev/${f}: ${res.stderr}`);
-        ok = false;
+        fail(`Syntax error in scripts/dev/${f}: ${res.stderr || res.error?.message}`);
       }
     }
   }
-  if (ok) console.log("[PASS] Toolkit validation (.agents/skills + scripts/dev/*.mjs)");
+  if (ok) console.log("[PASS] Toolkit validation (.agents, .opencode and scripts/dev)");
   return ok;
+}
+
+function reportResult(res, label) {
+  const passed = res.status === 0;
+  if (!quiet || !passed) {
+    if (res.error) console.error(res.error.message);
+    if (res.stdout) process.stdout.write(res.stdout);
+    if (res.stderr) process.stderr.write(res.stderr);
+  }
+  console.log(`[${passed ? "PASS" : "FAIL"}] ${label}`);
+  return passed;
 }
 
 const changed = detectChangedFiles();
@@ -82,7 +154,7 @@ for (const f of changed) {
     goPkgs.add("./...");
   } else if (f.startsWith("frontend/")) {
     needFrontend = true;
-  } else if (f.startsWith(".agents/") || f.startsWith("scripts/dev/") || f.endsWith("AGENTS.md")) {
+  } else if (f.startsWith(".agents/") || f.startsWith(".opencode/") || f.startsWith("scripts/dev/") || f.endsWith("AGENTS.md")) {
     needToolkit = true;
   }
 }
@@ -91,15 +163,15 @@ let allPassed = true;
 
 if (needToolkit) {
   if (!validateAgentsToolkit()) allPassed = false;
+  const res = runCmd(process.execPath, ["--test", "scripts/dev/toolkit.test.mjs"], ROOT_DIR);
+  if (!reportResult(res, "Toolkit regression tests")) allPassed = false;
 }
 
 if (runAll || goPkgs.size > 0) {
   const targetPkgs = runAll ? ["./..."] : [...goPkgs];
   console.log(`Running Go tests: go test ${targetPkgs.join(" ")}`);
   const res = runCmd("go", ["test", ...targetPkgs], path.join(ROOT_DIR, "backend"));
-  if (res.stdout) process.stdout.write(res.stdout);
-  if (res.stderr) process.stderr.write(res.stderr);
-  if (res.status !== 0) allPassed = false;
+  if (!reportResult(res, "Go tests")) allPassed = false;
 } else {
   console.log("[SKIP] Go tests (no backend changes detected; pass --all to force)");
 }
@@ -110,17 +182,11 @@ if (needFrontend) {
   if (runBuild || runAll) {
     console.log("Running frontend build (tsc --noEmit && vite build)...");
     const res = runCmd(npmCmd, ["run", "build"], path.join(ROOT_DIR, "frontend"));
-    if (res.error) console.error(res.error.message);
-    if (res.stdout) process.stdout.write(res.stdout);
-    if (res.stderr) process.stderr.write(res.stderr);
-    if (res.status !== 0) allPassed = false;
+    if (!reportResult(res, "Frontend build")) allPassed = false;
   } else {
     console.log("Running frontend typecheck (npx tsc --noEmit)...");
     const res = runCmd(npxCmd, ["tsc", "--noEmit"], path.join(ROOT_DIR, "frontend"));
-    if (res.error) console.error(res.error.message);
-    if (res.stdout) process.stdout.write(res.stdout);
-    if (res.stderr) process.stderr.write(res.stderr);
-    if (res.status !== 0) allPassed = false;
+    if (!reportResult(res, "Frontend typecheck")) allPassed = false;
   }
 } else {
   console.log("[SKIP] Frontend check (no frontend changes detected; pass --all to force)");

@@ -28,9 +28,19 @@ export function toPosix(p) {
 export function isSecretPath(relPosix) {
   const base = path.posix.basename(relPosix).toLowerCase();
   const ext = path.posix.extname(relPosix).toLowerCase();
-  if (SECRET_BASENAMES.has(base) || SECRET_EXTS.has(ext)) return true;
+  if (SECRET_BASENAMES.has(base) || base.startsWith(".env.") || SECRET_EXTS.has(ext)) return true;
   if (relPosix === "data" || relPosix.startsWith("data/")) return true;
   return false;
+}
+
+export function isContextFile(relPath) {
+  const parts = relPath.toLowerCase().split("/");
+  return !relPath.includes("\\") &&
+    !relPath.includes(":") &&
+    parts.every((part) => part && part !== "." && part !== ".." &&
+      !EXCLUDED_DIRS.has(part) && ![".aws", ".codex"].includes(part)) &&
+    !isSecretPath(parts.join("/")) &&
+    !BINARY_EXTS.has(path.posix.extname(parts.at(-1)));
 }
 
 export function walkFiles(dirPath, options = {}) {

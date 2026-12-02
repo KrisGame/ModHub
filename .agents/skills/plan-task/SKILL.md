@@ -9,7 +9,7 @@ description: >-
 
 1. Gather domain context with `node scripts/dev/context-pack.mjs --task <domain>`.
 2. Identify exact files and line ranges; avoid loading full hotspots (`App.tsx`, `router.go`).
-3. Create a pre-work safety snapshot: `node scripts/dev/git-checkpoint.mjs "pre-plan"`.
+3. Include a safety checkpoint as an implementation step for changes that need it.
 4. Output a short ordered plan:
    - Scope & non-goals
    - Exact backend/frontend files to touch

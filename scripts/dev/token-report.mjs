@@ -3,7 +3,6 @@ import path from "node:path";
 import { ROOT_DIR, estimateTokens, formatBytes, toPosix, walkFiles } from "./_lib.mjs";
 
 const RULE_FILE_LIMIT = 24000;
-const ALWAYS_RULES_BUDGET_TOKENS = 20000;
 
 function measureFile(relPath) {
   const full = path.join(ROOT_DIR, relPath);
@@ -53,15 +52,15 @@ const alwaysRuleBytes = rulePaths.reduce((acc, r) => acc + r.bytes, 0);
 const alwaysRuleTokens = estimateTokens(alwaysRuleBytes);
 const memoryTokens = memoryFiles.reduce((acc, m) => acc + m.tokens, 0);
 
-console.log("=== ModHub Antigravity Token & Context Report ===");
-console.log(`Always-loaded directory rules (${rulePaths.length} files): ${formatBytes(alwaysRuleBytes)} (~${alwaysRuleTokens} tokens / ${ALWAYS_RULES_BUDGET_TOKENS} Antigravity budget)`);
+console.log("=== ModHub Token & Context Estimates (UTF-8 bytes / 4) ===");
+console.log(`Directory rules (${rulePaths.length} files): ${formatBytes(alwaysRuleBytes)} (~${alwaysRuleTokens} tokens combined)`);
 for (const r of rulePaths) {
   const flag = r.bytes > RULE_FILE_LIMIT ? " [OVER 24KB LIMIT]" : r.bytes > 4000 ? " [CONSIDER TRIMMING]" : "";
   console.log(`  - ${r.relPath}: ${formatBytes(r.bytes)} (~${r.tokens} tok, ${r.lines} lines)${flag}`);
 }
 
 console.log(`\nSkills progressive disclosure (${skillFiles.length} skills):`);
-console.log(`  - Frontmatter index cost (always visible): ${formatBytes(skillFrontmatterBytes)} (~${estimateTokens(skillFrontmatterBytes)} tokens)`);
+console.log(`  - Frontmatter index:                      ${formatBytes(skillFrontmatterBytes)} (~${estimateTokens(skillFrontmatterBytes)} tokens)`);
 console.log(`  - Full bodies combined (on-demand only):  ${formatBytes(skillTotalBytes)} (~${estimateTokens(skillTotalBytes)} tokens)`);
 const largeSkills = skillFiles.filter((s) => s.bytes > 6000);
 if (largeSkills.length) {
