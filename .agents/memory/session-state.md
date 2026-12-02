@@ -9,7 +9,7 @@
 
 - The context pack resolves both modpack dialogs. Use `--symbol <name>` for declaration and test locations. For `BuildLaunchSpec`, the symbol pack was 285 bytes versus 2,169 for the launcher outline capped at 2,200 bytes.
 - Codex uses the root and module `AGENTS.md` rules, `$modhub-task`, and four role definitions in `.codex/agents/`. `smart-check --quiet` validates the project workflow and role definitions in CI.
-- New Codex sessions in ModHub default to GPT-6 Luna. Substantive analysis and implementation use the GPT-6.2 Sol `developer` role or a chat already on Sol.
+- New Codex sessions in ModHub default to GPT-6.1 Terra as coordinator. Quick and low-risk work stays on Terra; substantive or high-risk analysis/implementation is delegated to the GPT-6.2 Sol `developer` role. Terra owns integration, verification, and Git operations.
 - Launcher triage lives in `debugging-testing`, and the desktop/web smoke recipe lives in `modhub-qa`. Release preflight checks desktop and Windows metadata at version `0.9.0`, builds a temporary executable and exercises its web startup.
 - The instance detail view now exposes version/loader management through the existing installer wizard, including version verification and activation. Creating a profile opens this setup screen, and Play routes unprepared profiles there instead of attempting launch.
 - Install progress now syncs from the backend queue in desktop and web modes. Revision guards prevent delayed queue reads from restoring completed installs; cancel errors and completion states are surfaced.
@@ -18,7 +18,8 @@
 
 ## Verification and next action
 
-- Model routing verified in Codex CLI. A new chat answered a quick prompt on `gpt-6-luna`, and a read-only cross-module planning prompt recorded subagent activity on `gpt-6.2-sol`. The full toolkit, Go, and frontend checks passed.
+- Previous model routing used `gpt-6-luna` for quick tasks and `gpt-6.2-sol` for substantive tasks; replaced on 2026-12-02 with Terra as the default coordinator and Sol delegated by complexity.
+- 2026-12-02: Updated .codex/config.toml to default to gpt-6.1-terra; routing guidance now keeps routine work on Terra and delegates substantive/high-risk work to the gpt-6.2-sol developer role. Targeted smart-check and git diff --check passed. Codex CLI model-catalog discovery could not run in this shell because the CLI could not find a home directory.
 - Codex strict config and app-server discovery passed. Codex loaded 22 repository skills, applied a limit of three simultaneous subagent threads, and used `$modhub-task` in a read-only CLI session to locate `BuildLaunchSpec`. Toolkit tests, full Go tests, and the frontend build passed after migration.
 - Windows release preflight passed at `0.9.0`: toolkit regression tests, full Go tests, `go vet`, frontend build, executable build, and packaged web smoke. The native WebView2 UI was outside this verification run.
 - 2026-12-02: `node scripts/dev/smart-check.mjs --all --quiet` passed toolkit validation/regression tests, all Go tests, and the frontend TypeScript/Vite build after the instance version management and install-state changes. Native WebView2 UI smoke remains to be done.

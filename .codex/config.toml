@@ -1,4 +1,4 @@
-model = "gpt-6-luna"
+model = "gpt-6.1-terra"
 
 [agents]
 max_concurrent_threads_per_session = 3
