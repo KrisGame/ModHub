@@ -17,3 +17,17 @@ cd backend && go mod tidy && go vet ./... && go test ./...
 cd ..\frontend && npm install && npm run build
 cd .. && build.bat && start.bat
 ```
+
+## Разработка в Codex
+
+Откройте корень репозитория в Codex Desktop или запустите `codex` из этой папки. В доверенном проекте Codex загружает [правила репозитория](AGENTS.md), [проектную конфигурацию](.codex/config.toml) и [роли](.codex/agents/). Обычную задачу можно написать своими словами. Для явного запуска нужного процесса используйте скилл:
+
+- `$modhub-task Исправь восстановление профиля после сбоя установки`
+- `$plan-task Спланируй изменение контракта импорта сборки`
+- `$review Проверь текущий diff`
+- `$test Проверь изменения backend/internal/launcher`
+- `$release-preflight Проверь версию 0.9.0`
+
+Текущий чат Codex ведёт задачу от разбора до проверки. Для независимой работы доступны `architect`, `developer`, `reviewer` и `qa-engineer`. Модели и авторизация берутся из текущей сессии Codex.
+
+Для быстрой проверки проектной конфигурации и скиллов запустите `node scripts/dev/smart-check.mjs --quiet .codex/config.toml`.

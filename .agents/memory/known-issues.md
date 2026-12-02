@@ -8,5 +8,4 @@
 
 ## Environment Constraints
 - **Git Initialized**: Local Git repo (`D:/modhub/.git`, branch `main`) is active via `git version 2.56.1.windows.1`; `scripts/dev/git-checkpoint.mjs` and `change-summary.mjs` use native Git alongside optional `.modhub-dev/checkpoints/` backups.
-- **No `agy` CLI / `gh` CLI on `PATH`**: Skills and rules live directly in workspace `.agents/` and `AGENTS.md` so Antigravity loads them natively.
 - **Windows-Specific Files**: `*_windows.go` files (`detector_windows.go`, `secret_windows.go`, `trim_windows.go`, `proxy_windows.go`, `process_windows.go`, `diskspace_windows.go`, `sysinfo_windows.go`) carry Windows build tags; inspect counterpart `*_other.go` when altering signatures.

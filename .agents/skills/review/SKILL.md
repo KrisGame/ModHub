@@ -1,14 +1,12 @@
 ---
 name: review
-description: >-
-  Slash-command workflow (/review): Perform an independent code & regression
-  review using .agents/agents/reviewer.md and change-summary.mjs.
+description: Review a ModHub diff for correctness, contract drift, security regressions, and missing tests.
 ---
 
-# /review
+# Review a change
 
 1. Run `node scripts/dev/change-summary.mjs` to list every modified/added/deleted file and modified high-risk hotspots.
-2. Inspect changed files against `.agents/agents/reviewer.md`:
+2. Inspect the changed files. For an independent pass, use the Codex `reviewer` role. Prioritize:
    - Go/TS contract & JSON tag alignment
    - Error propagation & context cancellation
    - Secret/security invariants (`oauth.go`, `vault.go`, `sanitize.go`, `urlsecurity.go`)

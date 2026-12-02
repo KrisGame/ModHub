@@ -1,11 +1,9 @@
 ---
 name: implement
-description: >-
-  Slash-command workflow (/implement): Execute an approved ModHub change safely
-  with checkpoints, modular helpers, and targeted smart-check verification.
+description: Implement an approved ModHub change with scoped edits and targeted verification.
 ---
 
-# /implement
+# Implement a change
 
 1. Ensure a recent checkpoint exists (`node scripts/dev/git-checkpoint.mjs "before-implement"`).
 2. Load only needed domain context (`node scripts/dev/context-pack.mjs --task <domain>`) and matching ModHub skills (`modhub-mod-engine`, `modhub-api-integrations`, `react-ts-modhub`, `go-backend-engineering`).

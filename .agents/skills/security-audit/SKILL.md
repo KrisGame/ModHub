@@ -1,11 +1,9 @@
 ---
 name: security-audit
-description: >-
-  Slash-command workflow (/security-audit): Audit ModHub OAuth PKCE, secret
-  vault, SSRF URL guards, archive Zip Slip safety, and XSS sanitization.
+description: Review ModHub auth, secret storage, URL validation, archive safety, and rendering safeguards.
 ---
 
-# /security-audit
+# Security audit
 
 1. Load `security-owasp-audit` and run `node scripts/dev/context-pack.mjs --task security`.
 2. Verify all 5 trust boundaries:

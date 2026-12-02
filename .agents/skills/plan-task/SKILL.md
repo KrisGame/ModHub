@@ -1,11 +1,9 @@
 ---
 name: plan-task
-description: >-
-  Slash-command workflow (/plan-task): Create a focused, token-efficient
-  implementation plan with checkpoints, exact file targets, and verification steps.
+description: Plan a ModHub change with exact file targets, contracts, checkpoints, and verification steps.
 ---
 
-# /plan-task
+# Plan a task
 
 1. Gather domain context with `node scripts/dev/context-pack.mjs --task <domain>`.
 2. Identify exact files and line ranges; avoid loading full hotspots (`App.tsx`, `router.go`).

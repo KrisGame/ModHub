@@ -1,11 +1,9 @@
 ---
 name: checkpoint
-description: >-
-  Slash-command workflow (/checkpoint): Create a safe workspace snapshot (Git
-  or SHA-256 fallback in .modhub-dev/) and print a concise change summary.
+description: Create a ModHub workspace checkpoint and summarize changes.
 ---
 
-# /checkpoint
+# Workspace checkpoint
 
 1. Run `node scripts/dev/git-checkpoint.mjs "<short-label>"`.
 2. Run `node scripts/dev/change-summary.mjs` to inspect the delta since the prior checkpoint.

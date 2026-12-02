@@ -1,11 +1,9 @@
 ---
 name: test
-description: >-
-  Slash-command workflow (/test): Run smart targeted checks or full backend Go
-  tests and frontend TypeScript/Vite build verification for ModHub.
+description: Run focused or full ModHub Go, TypeScript, Vite, and toolkit verification.
 ---
 
-# /test
+# Run verification
 
 1. Determine scope via `node scripts/dev/change-summary.mjs`.
 2. For focused verification, run `node scripts/dev/smart-check.mjs --quiet <changed-files>`. Use `--build` for a targeted production frontend build.

@@ -1,11 +1,9 @@
 ---
 name: ui-audit
-description: >-
-  Slash-command workflow (/ui-audit): Audit ModHub frontend UX, Mica titlebar,
-  cards, filter popovers, profile tabs, contrast, and layout stability.
+description: Review ModHub layouts, accessibility, Windows shell polish, and UI regressions.
 ---
 
-# /ui-audit
+# UI audit
 
 1. Load skills `ui-ux-accessibility` and `modhub-ui-review`, plus context `node scripts/dev/context-pack.mjs --task ui`.
 2. Inspect target components/styles (`TitleBar.tsx`, `Topbar.tsx`, `ModCard.tsx`, `VirtualizedResults.tsx`, `InstancesPage.tsx`, `styles/*.css`).

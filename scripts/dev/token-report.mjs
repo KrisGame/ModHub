@@ -12,7 +12,7 @@ function measureFile(relPath) {
   return { relPath: toPosix(relPath), bytes, tokens: estimateTokens(bytes), lines: content.split(/\r?\n/).length };
 }
 
-const rulePaths = ["AGENTS.md", "backend/AGENTS.md", "frontend/AGENTS.md", "GEMINI.md"]
+const rulePaths = ["AGENTS.md", "backend/AGENTS.md", "frontend/AGENTS.md"]
   .map(measureFile)
   .filter(Boolean);
 
@@ -20,7 +20,8 @@ const memoryFiles = walkFiles(path.join(ROOT_DIR, ".agents", "memory"), { baseDi
   .map((f) => measureFile(f.relPath))
   .filter(Boolean);
 
-const agentFiles = walkFiles(path.join(ROOT_DIR, ".agents", "agents"), { baseDir: ROOT_DIR, skipSecrets: false })
+const agentFiles = walkFiles(path.join(ROOT_DIR, ".codex", "agents"))
+  .filter((f) => f.ext === ".toml")
   .map((f) => measureFile(f.relPath))
   .filter(Boolean);
 

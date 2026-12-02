@@ -51,11 +51,10 @@ function scanFrontendSummary() {
 function scanAgentToolkit() {
   const skillsDir = path.join(ROOT_DIR, ".agents", "skills");
   const memoryDir = path.join(ROOT_DIR, ".agents", "memory");
-  const agentsDir = path.join(ROOT_DIR, ".agents", "agents");
   return {
     skills: fs.existsSync(skillsDir) ? fs.readdirSync(skillsDir).sort() : [],
     memory: fs.existsSync(memoryDir) ? fs.readdirSync(memoryDir).sort() : [],
-    agents: fs.existsSync(agentsDir) ? fs.readdirSync(agentsDir).sort() : [],
+    agents: listDirFiles(".codex/agents").filter((file) => file.endsWith(".toml")),
     scripts: listDirFiles("scripts/dev").filter((f) => f.endsWith(".mjs")),
   };
 }

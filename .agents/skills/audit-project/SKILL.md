@@ -1,11 +1,9 @@
 ---
 name: audit-project
-description: >-
-  Slash-command workflow (/audit-project): Refresh ModHub's project map, token
-  report, change summary, and known-issues health check with zero blind reads.
+description: Refresh the ModHub project map and assess repository changes, context budgets, and known hotspots.
 ---
 
-# /audit-project
+# Project audit
 
 1. Run `node scripts/dev/project-map.mjs --compact --write` to refresh `.modhub-dev/project-map.json`.
 2. Run `node scripts/dev/token-report.mjs` and `node scripts/dev/change-summary.mjs`.

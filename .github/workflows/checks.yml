@@ -18,7 +18,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: node scripts/dev/smart-check.mjs --quiet .agents/memory/context-manifest.json
+      - run: node scripts/dev/smart-check.mjs --quiet .codex/config.toml
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod

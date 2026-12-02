@@ -87,29 +87,31 @@ function validateAgentsToolkit() {
     fail(`Cannot validate ${manifestPath}: ${error.message}`);
   }
 
-  for (const group of ["agents", "commands"]) {
-    const dir = path.join(ROOT_DIR, ".opencode", group);
-    if (!fs.existsSync(dir)) continue;
-    for (const name of fs.readdirSync(dir).filter((file) => file.endsWith(".md"))) {
-      const file = path.join(dir, name);
-      const rel = `.opencode/${group}/${name}`;
-      const meta = frontmatter(file);
-      if (!/^description:[ \t]*\S+/m.test(meta)) fail(`Missing description in ${rel}`);
-      if (group === "agents") {
-        if (!/^mode:[ \t]*subagent[ \t]*$/m.test(meta)) fail(`Missing subagent mode in ${rel}`);
-        if (!fs.existsSync(path.join(ROOT_DIR, ".agents", "agents", name))) fail(`Missing role definition for ${rel}`);
-        continue;
-      }
-      const body = fs.readFileSync(file, "utf8");
-      for (const [, skill] of body.matchAll(/Load the `([a-z0-9-]+)` skill/g)) {
-        if (!fs.existsSync(path.join(skillsDir, skill, "SKILL.md"))) fail(`Unknown skill ${skill} in ${rel}`);
-      }
-      const agent = meta.match(/^agent:[ \t]*([a-z0-9-]+)/m)?.[1];
-      if (agent && agent !== "modhub-orchestrator" &&
-          !fs.existsSync(path.join(ROOT_DIR, ".opencode", "agents", agent + ".md"))) {
-        fail(`Unknown agent ${agent} in ${rel}`);
-      }
+  const configPath = ".codex/config.toml";
+  const configFile = path.join(ROOT_DIR, configPath);
+  const config = fs.existsSync(configFile) ? fs.readFileSync(configFile, "utf8") : "";
+  const agentSettings = config.match(/^\[agents\][ \t]*\r?\n([^\[]*)/m)?.[1] || "";
+  if (!/^max_concurrent_threads_per_session[ \t]*=[ \t]*[1-9]\d*[ \t]*$/m.test(agentSettings)) {
+    fail(`Missing positive agent concurrency setting in ${configPath}`);
+  }
+  const roleDir = ".codex/agents";
+  const requiredRoles = ["architect", "developer", "qa-engineer", "reviewer"];
+  for (const role of requiredRoles) {
+    const rel = `${roleDir}/${role}.toml`;
+    const file = path.join(ROOT_DIR, rel);
+    if (!fs.existsSync(file)) {
+      fail(`Missing Codex role: ${rel}`);
+      continue;
     }
+    const body = fs.readFileSync(file, "utf8");
+    const name = body.match(/^name[ \t]*=[ \t]*"([^"]+)"[ \t]*$/m)?.[1];
+    if (name !== role || !/^description[ \t]*=[ \t]*"[^"\r\n]+"/m.test(body) ||
+        !/^developer_instructions[ \t]*=[ \t]*"""[ \t]*\r?\n\s*\S[\s\S]*?^"""[ \t]*$/m.test(body)) {
+      fail(`Invalid Codex role fields: ${rel}`);
+    }
+  }
+  if (!fs.existsSync(path.join(skillsDir, "modhub-task", "SKILL.md"))) {
+    fail("Missing Codex workflow skill: modhub-task");
   }
 
   const scriptsDir = path.join(ROOT_DIR, "scripts", "dev");
@@ -121,7 +123,7 @@ function validateAgentsToolkit() {
       }
     }
   }
-  if (ok) console.log("[PASS] Toolkit validation (.agents, .opencode and scripts/dev)");
+  if (ok) console.log("[PASS] Toolkit validation (.agents, .codex and scripts/dev)");
   return ok;
 }
 
@@ -154,7 +156,7 @@ for (const f of changed) {
     goPkgs.add("./...");
   } else if (f.startsWith("frontend/")) {
     needFrontend = true;
-  } else if (f.startsWith(".agents/") || f.startsWith(".opencode/") || f.startsWith("scripts/dev/") || f.endsWith("AGENTS.md")) {
+  } else if (f.startsWith(".agents/") || f.startsWith(".codex/") || f.startsWith("scripts/dev/") || f.endsWith("AGENTS.md")) {
     needToolkit = true;
   }
 }

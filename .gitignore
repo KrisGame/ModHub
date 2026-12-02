@@ -27,7 +27,7 @@ modhub.exe
 coverage.out
 backend/build/bin/
 
-# Local Antigravity dev checkpoints & generated map cache
+# Local development checkpoints and generated map cache
 .modhub-dev/
 
 # Temporary files, logs, OS & IDE metadata

@@ -9,5 +9,6 @@
    - Metadata/indexes live in SQLite (`storage/db.go` via `modernc.org/sqlite`); JSON config/state writes use atomic write-rename semantics (`storage/atomic.go`).
 4. **Hardened Networking & Archive Parsing**
    - Downloads and media fetches validate URLs (`netx/urlsecurity.go`) and enforce size limits (`netx/httpclient.go`). Modpack/ZIP extraction validates paths against Zip Slip traversal (`modpacks/security.go`).
-5. **Skill-First Workflows**
-   - Project workflows use modern `.agents/skills/<name>/SKILL.md` (giving `/slash-command` + semantic activation) instead of deprecated `.agents/workflows/*.md`.
+5. **Codex development workflow**
+   - Repository-wide instructions live in `AGENTS.md`. Reusable workflows live in `.agents/skills/` and can be invoked with `$skill-name`. Codex loads custom subagent roles from `.codex/agents/`.
+   - The current Codex conversation owns the task. Roles inherit the session model and are used for distinct tracks when available.
