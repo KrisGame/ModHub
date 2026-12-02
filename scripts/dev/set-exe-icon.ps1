@@ -55,8 +55,51 @@ public static class ModHubNativeResources {
         return new Win32Exception(Marshal.GetLastWin32Error()).Message;
     }
 }
+
+public static class ModHubVersionResource {
+    static void Pad(System.IO.BinaryWriter w) { while (w.BaseStream.Position % 4 != 0) w.Write((byte)0); }
+    static byte[] Block(string key, ushort type, ushort valueLength, byte[] value, params byte[][] children) {
+        using (var stream = new System.IO.MemoryStream()) using (var w = new System.IO.BinaryWriter(stream)) {
+            w.Write((ushort)0); w.Write(valueLength); w.Write(type);
+            w.Write(System.Text.Encoding.Unicode.GetBytes(key + "\0")); Pad(w);
+            if (value != null) w.Write(value);
+            foreach (var child in children) { Pad(w); w.Write(child); }
+            if (stream.Length > ushort.MaxValue) throw new InvalidOperationException("Version resource too large");
+            stream.Position = 0; w.Write((ushort)stream.Length); return stream.ToArray();
+        }
+    }
+    public static byte[] Build(string version, string[] keys, string[] values) {
+        var v = Version.Parse(version);
+        if (v.Major > 65535 || v.Minor > 65535 || v.Build < 0 || v.Build > 65535 || v.Revision < 0 || v.Revision > 65535) throw new ArgumentException("Invalid Windows version");
+        var strings = new byte[keys.Length + 1][];
+        for (int i = 0; i < keys.Length; i++) {
+            var data = System.Text.Encoding.Unicode.GetBytes(values[i] + "\0");
+            strings[i] = Block(keys[i], 1, (ushort)(values[i].Length + 1), data);
+        }
+        strings[keys.Length] = Block("FileVersion", 1, (ushort)(version.Length + 1), System.Text.Encoding.Unicode.GetBytes(version + "\0"));
+        var table = Block("040904E4", 1, 0, null, strings);
+        var stringInfo = Block("StringFileInfo", 1, 0, null, table);
+        var translation = Block("Translation", 0, 4, new byte[] { 0x09, 0x04, 0xE4, 0x04 });
+        var varInfo = Block("VarFileInfo", 1, 0, null, translation);
+        byte[] fixedInfo;
+        using (var s = new System.IO.MemoryStream()) using (var w = new System.IO.BinaryWriter(s)) {
+            w.Write(0xFEEF04BDu); w.Write(0x00010000u);
+            uint ms = ((uint)v.Major << 16) | (uint)v.Minor, ls = ((uint)v.Build << 16) | (uint)v.Revision;
+            w.Write(ms); w.Write(ls); w.Write(ms); w.Write(ls);
+            w.Write(0x3Fu); w.Write(0u); w.Write(0x00040004u); w.Write(1u); w.Write(0u); w.Write(0u); w.Write(0u);
+            fixedInfo = s.ToArray();
+        }
+        return Block("VS_VERSION_INFO", 0, (ushort)fixedInfo.Length, fixedInfo, stringInfo, varInfo);
+    }
+}
 '@
 }
+
+$windowsDir = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'backend\build\windows'
+$info = Get-Content -LiteralPath (Join-Path $windowsDir 'info.json') -Raw | ConvertFrom-Json
+$manifestBytes = [System.IO.File]::ReadAllBytes((Join-Path $windowsDir 'wails.exe.manifest'))
+$properties = @($info.info.'0000'.PSObject.Properties)
+$versionBytes = [ModHubVersionResource]::Build($info.fixed.file_version, [string[]]@($properties.Name), [string[]]@($properties.Value))
 
 $update = [ModHubNativeResources]::BeginUpdateResource($exePath, $false)
 if ($update -eq [IntPtr]::Zero) {
@@ -111,6 +154,13 @@ try {
     throw "Cannot add application icon group: $([ModHubNativeResources]::LastError())"
   }
 
+  if (-not [ModHubNativeResources]::UpdateResource($update, [IntPtr]24, [IntPtr]1, [UInt16]0x0409, $manifestBytes, [UInt32]$manifestBytes.Length)) {
+    throw "Cannot add application manifest: $([ModHubNativeResources]::LastError())"
+  }
+  if (-not [ModHubNativeResources]::UpdateResource($update, [IntPtr]16, [IntPtr]1, [UInt16]0x0409, $versionBytes, [UInt32]$versionBytes.Length)) {
+    throw "Cannot add application version: $([ModHubNativeResources]::LastError())"
+  }
+
   $commitStarted = $true
   [ModHubNativeResources]::SaveResources($update, $exePath)
   $module = [ModHubNativeResources]::LoadLibraryEx($exePath, [IntPtr]::Zero, [UInt32]2)
@@ -122,10 +172,17 @@ try {
     if ($embeddedGroup -eq [IntPtr]::Zero) {
       throw "Executable icon resource group is missing after update."
     }
+    if ([ModHubNativeResources]::FindResource($module, [IntPtr]1, [IntPtr]24) -eq [IntPtr]::Zero -or [ModHubNativeResources]::FindResource($module, [IntPtr]1, [IntPtr]16) -eq [IntPtr]::Zero) {
+      throw 'Executable manifest or version resource is missing after update.'
+    }
   } finally {
     [void][ModHubNativeResources]::FreeLibrary($module)
   }
-  Write-Output "[OK] Embedded and verified $count icon sizes in $exePath"
+  $actualVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exePath)
+  if ($actualVersion.FileVersion -ne $info.fixed.file_version -or $actualVersion.ProductVersion -ne $info.info.'0000'.ProductVersion) {
+    throw "Executable version metadata mismatch: file=$($actualVersion.FileVersion), product=$($actualVersion.ProductVersion)"
+  }
+  Write-Output "[OK] Embedded and verified $count icon sizes, manifest and version in $exePath"
 } finally {
   if (-not $commitStarted) {
     [void][ModHubNativeResources]::EndUpdateResource($update, $true)

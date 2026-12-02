@@ -26,7 +26,17 @@ if not errorlevel 1 (
 
 echo [ModHub] Wails CLI not installed - falling back to Web Dev Mode (Go API :8080 + Vite :5173)...
 pushd frontend
+ver >nul
 if not exist "node_modules\@tanstack\react-virtual" call npm install --no-audit --no-fund
+if errorlevel 1 (
+  popd
+  exit /b 1
+)
+if not exist "..\backend\webdist\index.html" call npm run build
+if errorlevel 1 (
+  popd
+  exit /b 1
+)
 popd
 
 start "ModHub Go API (Web Dev)" cmd /k "cd /d %~dp0backend && set CGO_ENABLED=0 && set MODHUB_WEB=1 && set NO_BROWSER=1 && set NO_TRAY=1 && go run ."

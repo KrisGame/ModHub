@@ -145,7 +145,7 @@ if (changed.length > 0 && changed.length <= 20) {
 }
 
 const goPkgs = new Set();
-let needFrontend = runAll;
+let needFrontend = runAll || runBuild;
 let needToolkit = runAll || changed.length === 0;
 
 for (const f of changed) {
@@ -156,7 +156,7 @@ for (const f of changed) {
     goPkgs.add("./...");
   } else if (f.startsWith("frontend/")) {
     needFrontend = true;
-  } else if (f.startsWith(".agents/") || f.startsWith(".codex/") || f.startsWith("scripts/dev/") || f.endsWith("AGENTS.md")) {
+  } else if (f.startsWith(".agents/") || f.startsWith(".codex/") || f.startsWith("scripts/dev/") || f.startsWith(".github/workflows/") || /^(build|dev|start)\.(bat|sh)$/.test(f) || f.endsWith("AGENTS.md")) {
     needToolkit = true;
   }
 }
@@ -167,6 +167,15 @@ if (needToolkit) {
   if (!validateAgentsToolkit()) allPassed = false;
   const res = runCmd(process.execPath, ["--test", "scripts/dev/toolkit.test.mjs"], ROOT_DIR);
   if (!reportResult(res, "Toolkit regression tests")) allPassed = false;
+}
+
+// Go embeds webdist at compile time. Build it first on a clean checkout.
+if ((runAll || goPkgs.size > 0) && !fs.existsSync(path.join(ROOT_DIR, "backend", "webdist", "index.html"))) {
+  const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+  console.log("Preparing embedded frontend for Go checks...");
+  const res = runCmd(npmCmd, ["run", "build"], path.join(ROOT_DIR, "frontend"));
+  if (!reportResult(res, "Embedded frontend build")) process.exit(1);
+  if (runAll || runBuild) needFrontend = false;
 }
 
 if (runAll || goPkgs.size > 0) {

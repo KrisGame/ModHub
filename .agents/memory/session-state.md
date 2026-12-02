@@ -7,6 +7,8 @@
 
 ## Latest work
 
+- Build checks prepare embedded frontend assets before Go compilation; Windows builds no longer kill other instances, verify Wails output, and embed icon, manifest and version metadata in direct builds.
+
 - Web mode refreshes download queue, Java state, and profile mods via visibility-aware polling; desktop modpack import refresh uses the instance ID. Batch mod updates prevent duplicate submissions and report partial results.
 
 - Download attempts now wait for worker cleanup before retry/resume, validate ranged responses and expected size, and serialize cancellation with final replacement. Expected size persists separately; checksum-less partials without a current strong ETag restart safely.

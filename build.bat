@@ -23,8 +23,6 @@ set "TOOL_DIR=%TEMP%\modhub-portable-tools"
 set "USED_PORTABLE=0"
 set "USED_PORTABLE_GO=0"
 
-taskkill /F /IM modhub.exe >nul 2>nul
-
 set "NEED_FRONTEND=1"
 if "%FROM_START%"=="1" (
   if exist "backend\webdist\index.html" set "NEED_FRONTEND=0"
@@ -84,8 +82,16 @@ if not errorlevel 1 (
     popd
     goto :fail
   )
-  if exist "build\bin\modhub.exe" (
-    copy /Y "build\bin\modhub.exe" "..\modhub.exe" >nul
+  if not exist "build\bin\modhub.exe" (
+    echo [ERROR] Wails did not produce build\bin\modhub.exe.
+    popd
+    goto :fail
+  )
+  copy /Y "build\bin\modhub.exe" "..\modhub.exe" >nul
+  if errorlevel 1 (
+    echo [ERROR] Could not replace modhub.exe. Close the running application and retry.
+    popd
+    goto :fail
   )
 ) else (
   echo [ModHub] Wails CLI not found - building directly via go build -tags desktop,production...
