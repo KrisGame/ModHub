@@ -16,6 +16,8 @@
 - Installed mods now use a compact icon card with readable status and size; the shared ModHub mark is shown in the navigation rail and app chrome. `build/appicon.png`, Windows ICOs and tray icon share one visual, while direct Go builds embed the ICO resource through `scripts/dev/set-exe-icon.ps1`.
 - Installed mod rows now read Fabric, Quilt, Forge and NeoForge display metadata and safe embedded PNG/JPEG icons from each JAR. Clicking the name opens local mod details; unknown files use the placeholder. Single and bulk mod deletion use inline confirmation controls.
 
+- Restored the original monochrome branding across SVG, PNG, Windows and tray icons. Direct Go builds stage the executable before embedding its icon and replacing the final file; resource failures now report the captured Win32 error code.
+
 ## Verification and next action
 
 - Previous model routing used `gpt-6-luna` for quick tasks and `gpt-6.2-sol` for substantive tasks; replaced on 2026-12-02 with Terra as the default coordinator and Sol delegated by complexity.

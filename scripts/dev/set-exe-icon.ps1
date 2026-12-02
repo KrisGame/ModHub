@@ -33,6 +33,15 @@ public static class ModHubNativeResources {
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool EndUpdateResource(IntPtr update, bool discard);
 
+    public static void SaveResources(IntPtr update, string fileName) {
+        if (!EndUpdateResource(update, false)) {
+            int error = Marshal.GetLastWin32Error();
+            throw new Win32Exception(error, String.Format(
+                "Cannot save executable icon resources to '{0}' (Win32 {1}): {2}",
+                fileName, error, new Win32Exception(error).Message));
+        }
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr LoadLibraryEx(string fileName, IntPtr file, uint flags);
 
@@ -54,7 +63,7 @@ if ($update -eq [IntPtr]::Zero) {
   throw "Cannot open executable resources: $([ModHubNativeResources]::LastError())"
 }
 
-$committed = $false
+$commitStarted = $false
 try {
   $groupStream = [System.IO.MemoryStream]::new()
   $writer = [System.IO.BinaryWriter]::new($groupStream)
@@ -102,10 +111,8 @@ try {
     throw "Cannot add application icon group: $([ModHubNativeResources]::LastError())"
   }
 
-  if (-not [ModHubNativeResources]::EndUpdateResource($update, $false)) {
-    throw "Cannot save executable icon resources: $([ModHubNativeResources]::LastError())"
-  }
-  $committed = $true
+  $commitStarted = $true
+  [ModHubNativeResources]::SaveResources($update, $exePath)
   $module = [ModHubNativeResources]::LoadLibraryEx($exePath, [IntPtr]::Zero, [UInt32]2)
   if ($module -eq [IntPtr]::Zero) {
     throw "Cannot verify executable icon resources: $([ModHubNativeResources]::LastError())"
@@ -120,7 +127,7 @@ try {
   }
   Write-Output "[OK] Embedded and verified $count icon sizes in $exePath"
 } finally {
-  if (-not $committed) {
+  if (-not $commitStarted) {
     [void][ModHubNativeResources]::EndUpdateResource($update, $true)
   }
 }

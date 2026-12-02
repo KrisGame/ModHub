@@ -89,12 +89,7 @@ if not errorlevel 1 (
   )
 ) else (
   echo [ModHub] Wails CLI not found - building directly via go build -tags desktop,production...
-  go build -tags "desktop,production" -ldflags="-s -w -H=windowsgui %MS_CLIENT_LDFLAGS%" -o ..\modhub.exe .
-  if errorlevel 1 (
-    popd
-    goto :fail
-  )
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "..\scripts\dev\set-exe-icon.ps1" -Executable "..\modhub.exe" -Icon "build\windows\icon.ico"
+  call :build_direct
   if errorlevel 1 (
     popd
     goto :fail
@@ -111,6 +106,26 @@ exit /b 0
 call :cleanup_tools
 echo [ERROR] Build failed!
 if "%FROM_START%"=="0" pause
+exit /b 1
+
+:build_direct
+set "STAGED_BUILD=..\.modhub-build-%RANDOM%-%RANDOM%"
+mkdir "%STAGED_BUILD%" || exit /b 1
+go build -tags "desktop,production" -ldflags="-s -w -H=windowsgui %MS_CLIENT_LDFLAGS%" -o "%STAGED_BUILD%\modhub.exe" .
+if errorlevel 1 goto :direct_build_failed
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "..\scripts\dev\set-exe-icon.ps1" -Executable "%STAGED_BUILD%\modhub.exe" -Icon "build\windows\icon.ico"
+if errorlevel 1 goto :direct_build_failed
+move /Y "%STAGED_BUILD%\modhub.exe" "..\modhub.exe" >nul
+if errorlevel 1 (
+  echo [ERROR] Could not replace modhub.exe. Close any running ModHub instance and retry.
+  goto :direct_build_failed
+)
+rmdir "%STAGED_BUILD%"
+exit /b 0
+
+:direct_build_failed
+if exist "%STAGED_BUILD%\modhub.exe" del "%STAGED_BUILD%\modhub.exe"
+rmdir "%STAGED_BUILD%"
 exit /b 1
 
 :ensure_node
