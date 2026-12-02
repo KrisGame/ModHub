@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useOverlayTransition } from "../hooks";
+import { useModalFocus } from "../hooks/useModalFocus";
 import { CloseIcon } from "../icons";
 import type { AccentPreset, BgPreset, NetworkCheckResponse, PublicConfig } from "../types";
 
@@ -43,6 +44,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToast,
 }) => {
   const { mounted, shown } = useOverlayTransition(open, 230);
+  const dialogRef = useModalFocus(open && mounted && shown, onClose);
   const [cfKey, setCfKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ text: string; kind: "" | "ok" | "err" }>({ text: "", kind: "" });
@@ -73,18 +75,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       fbTimersRef.current = [];
     };
   }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -204,7 +194,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div className={`modal-backdrop overlay-animated${shown ? " is-open" : ""}`} role="dialog" aria-modal="true" aria-hidden={!shown} onClick={onClose}>
-      <div className="modal-window modal-md" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} tabIndex={-1} className="modal-window modal-md" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
             <h2 className="modal-title">Настройки API, сети и оформления</h2>

@@ -1,5 +1,6 @@
-import React, { useEffect } from "react";
+import React from "react";
 import { useOverlayTransition } from "../hooks";
+import { useModalFocus } from "../hooks/useModalFocus";
 import { CloseIcon } from "../icons";
 
 interface AboutModalProps {
@@ -10,18 +11,7 @@ interface AboutModalProps {
 
 export const AboutModal: React.FC<AboutModalProps> = ({ open, onClose, onOpenSettings }) => {
   const { mounted, shown } = useOverlayTransition(open, 230);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  const dialogRef = useModalFocus(open && mounted && shown, onClose);
 
   if (!mounted) return null;
 
@@ -34,7 +24,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ open, onClose, onOpenSet
       aria-hidden={!shown}
       onClick={onClose}
     >
-      <div className="modal-window modal-about" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} tabIndex={-1} className="modal-window modal-about" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
             <h2 className="modal-title" id="aboutModalTitle">О проекте ModHub</h2>

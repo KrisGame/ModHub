@@ -375,77 +375,38 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
     if (await refreshMods(selectedId, true)) await onRefresh();
   }, 2000, Boolean(selected?.id) && detailTab === "mods" && !modsLoading && busyMods.size === 0);
 
-  // Защищенная загрузка ресурспаков
-  const refreshResourcePacks = async (instanceId: string) => {
+  // Shared request guard for the profile's resource, shader and world lists.
+  const refreshProfileList = async <T,>(
+    instanceId: string,
+    sequence: React.MutableRefObject<number>,
+    load: (id: string) => Promise<T[]>,
+    setItems: React.Dispatch<React.SetStateAction<T[]>>,
+    setLoading: React.Dispatch<React.SetStateAction<boolean>>,
+  ) => {
     if (!instanceId) return;
-    const seq = ++rpQuerySeqRef.current;
-    setRpLoading(true);
+    const seq = ++sequence.current;
+    setLoading(true);
     try {
-      const res = await api.listInstanceResourcePacks(instanceId);
-      if (!isMountedRef.current || rpQuerySeqRef.current !== seq || selectedIdRef.current !== instanceId) {
+      const res = await load(instanceId);
+      if (!isMountedRef.current || sequence.current !== seq || selectedIdRef.current !== instanceId) {
         return;
       }
-      setResourcePacks(Array.isArray(res) ? res : []);
+      setItems(Array.isArray(res) ? res : []);
     } catch (err) {
-      if (!isMountedRef.current || rpQuerySeqRef.current !== seq || selectedIdRef.current !== instanceId) {
+      if (!isMountedRef.current || sequence.current !== seq || selectedIdRef.current !== instanceId) {
         return;
       }
-      setResourcePacks([]);
+      setItems([]);
       onToast(err instanceof Error ? err.message : String(err), "err");
     } finally {
-      if (isMountedRef.current && rpQuerySeqRef.current === seq) {
-        setRpLoading(false);
+      if (isMountedRef.current && sequence.current === seq) {
+        setLoading(false);
       }
     }
   };
-
-  // Защищенная загрузка шейдеров
-  const refreshShaders = async (instanceId: string) => {
-    if (!instanceId) return;
-    const seq = ++shadersQuerySeqRef.current;
-    setShadersLoading(true);
-    try {
-      const res = await api.listInstanceShaderPacks(instanceId);
-      if (!isMountedRef.current || shadersQuerySeqRef.current !== seq || selectedIdRef.current !== instanceId) {
-        return;
-      }
-      setShaders(Array.isArray(res) ? res : []);
-    } catch (err) {
-      if (!isMountedRef.current || shadersQuerySeqRef.current !== seq || selectedIdRef.current !== instanceId) {
-        return;
-      }
-      setShaders([]);
-      onToast(err instanceof Error ? err.message : String(err), "err");
-    } finally {
-      if (isMountedRef.current && shadersQuerySeqRef.current === seq) {
-        setShadersLoading(false);
-      }
-    }
-  };
-
-  // Защищенная загрузка сохранений / миров
-  const refreshWorlds = async (instanceId: string) => {
-    if (!instanceId) return;
-    const seq = ++worldsQuerySeqRef.current;
-    setWorldsLoading(true);
-    try {
-      const res = await api.listInstanceWorlds(instanceId);
-      if (!isMountedRef.current || worldsQuerySeqRef.current !== seq || selectedIdRef.current !== instanceId) {
-        return;
-      }
-      setWorlds(Array.isArray(res) ? res : []);
-    } catch (err) {
-      if (!isMountedRef.current || worldsQuerySeqRef.current !== seq || selectedIdRef.current !== instanceId) {
-        return;
-      }
-      setWorlds([]);
-      onToast(err instanceof Error ? err.message : String(err), "err");
-    } finally {
-      if (isMountedRef.current && worldsQuerySeqRef.current === seq) {
-        setWorldsLoading(false);
-      }
-    }
-  };
+  const refreshResourcePacks = (id: string) => refreshProfileList(id, rpQuerySeqRef, api.listInstanceResourcePacks, setResourcePacks, setRpLoading);
+  const refreshShaders = (id: string) => refreshProfileList(id, shadersQuerySeqRef, api.listInstanceShaderPacks, setShaders, setShadersLoading);
+  const refreshWorlds = (id: string) => refreshProfileList(id, worldsQuerySeqRef, api.listInstanceWorlds, setWorlds, setWorldsLoading);
 
   useEffect(() => {
     if (!selected) return;

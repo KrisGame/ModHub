@@ -7,6 +7,8 @@
 
 ## Latest work
 
+- Profile resource pack, shader and world refreshes share a guarded loader. About and Settings use the common modal focus handler. Mod-list rendering remains unvirtualized; measure a large real profile before deciding on virtualization.
+
 - Catalog, quick download and install dialogs share modal focus handling; the catalog context menu supports keyboard opening, navigation and focus restoration.
 
 - Build checks prepare embedded frontend assets before Go compilation; Windows builds no longer kill other instances, verify Wails output, and embed icon, manifest and version metadata in direct builds.
