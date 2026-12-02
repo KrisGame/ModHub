@@ -4,6 +4,7 @@ import type { AppSection } from "../components/AppNavRail";
 import { CustomSelect, type CustomSelectOption } from "../components/CustomSelect";
 import { INSTANCE_ICON_PRESETS, InstanceIcon } from "../components/InstanceIcon";
 import { InstanceConsoleTab, processStateMeta } from "../components/InstanceConsoleTab";
+import { InstanceVersionsTab } from "../components/InstanceVersionsTab";
 import { CreateInstanceModal, DeleteInstanceModal, DuplicateInstanceModal } from "../components/InstanceModals";
 import { ImportModpackModal } from "../components/ImportModpackModal";
 import { ExportModpackModal } from "../components/ExportModpackModal";
@@ -20,6 +21,7 @@ import type {
   GameLogLine,
   GameSessionInfo,
   InstallProgressInfo,
+  InstallProfileVersionInput,
   InstanceIntegrityReport,
   InstanceJavaMode,
   InstanceStatus,
@@ -37,7 +39,7 @@ import type {
 } from "../types";
 import { formatBytes, formatDate, formatLoaderName } from "../utils";
 
-type DetailTab = "mods" | "resourcepacks" | "shaders" | "worlds" | "settings" | "console";
+type DetailTab = "mods" | "resourcepacks" | "shaders" | "worlds" | "versions" | "settings" | "console";
 type SortBy = "updated" | "name" | "created" | "mc_version";
 
 interface InstancesPageProps {
@@ -52,6 +54,7 @@ interface InstancesPageProps {
   logsByInstance: Record<string, GameLogLine[]>;
   systemMem: SystemMemoryInfo;
   onCreate: (req: CreateInstanceInput) => Promise<GameInstance>;
+  onStartInstall: (req: InstallProfileVersionInput) => Promise<void>;
   onUpdate: (req: UpdateInstanceInput) => Promise<GameInstance>;
   onDuplicate: (req: DuplicateInstanceInput) => Promise<GameInstance>;
   onDelete: (req: DeleteInstanceInput) => Promise<void>;
@@ -133,6 +136,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   logsByInstance,
   systemMem,
   onCreate,
+  onStartInstall,
   onUpdate,
   onDuplicate,
   onDelete,
@@ -833,6 +837,11 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   };
 
   const handleLaunchProfile = async (inst: GameInstance, openConsole = true) => {
+    if (activeInstallsById[inst.id] || inst.status === "needs_setup" || !inst.mc_version) {
+      setSelectedId(inst.id);
+      setDetailTab("versions");
+      return;
+    }
     try {
       await onLaunch({
         instance_id: inst.id,
@@ -972,7 +981,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
           <div className="mh-inst-detail-actions">
             {!isRunning ? (
               <button type="button" className="btn btn-primary btn-xs" onClick={() => void handleLaunchProfile(selected, true)}>
-                ▶ Играть
+                {activeInstallsById[selected.id] || selected.status === "needs_setup" || !selected.mc_version ? "Подготовить игру" : "▶ Играть"}
               </button>
             ) : (
               <button type="button" className="btn btn-danger-ghost btn-xs" onClick={() => void onStop(selected.id, false)}>
@@ -1047,7 +1056,11 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
                     Minecraft {prog.mc_version}{prog.loader_version ? ` • ${prog.loader_version}` : ""}
                   </p>
                 </div>
-                <button type="button" className="btn btn-danger-ghost btn-xs" onClick={() => void api.cancelProfileInstall(selected.id)}>
+                <button type="button" className="btn btn-danger-ghost btn-xs" onClick={() => {
+                  void api.cancelProfileInstall(selected.id).catch((error: unknown) => {
+                    onToast(`Не удалось отменить установку: ${error instanceof Error ? error.message : String(error)}`, "err");
+                  });
+                }}>
                   Отменить
                 </button>
               </div>
@@ -1073,6 +1086,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
               { id: "resourcepacks", label: `Ресурспаки (${resourcePacks.length})` },
               { id: "shaders", label: `Шейдеры (${shaders.length})` },
               { id: "worlds", label: `Миры (${worlds.length})` },
+              { id: "versions", label: "Версия и загрузчик" },
               { id: "settings", label: "Настройки запуска" },
               { id: "console", label: isRunning ? "Консоль ●" : "Консоль" },
             ] as Array<{ id: DetailTab; label: string }>
@@ -1089,6 +1103,22 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
             </button>
           ))}
         </nav>
+
+        {detailTab === "versions" && (
+          <InstanceVersionsTab
+            key={selected.id}
+            instance={selected}
+            installing={Boolean(activeInstallsById[selected.id])}
+            running={isRunning}
+            onStartInstall={onStartInstall}
+            onRefresh={onRefresh}
+            onOpenJavaSettings={() => {
+              setShowJavaRuntimeMgr(true);
+              setDetailTab("settings");
+            }}
+            onToast={onToast}
+          />
+        )}
 
         {detailTab === "console" && (
           <InstanceConsoleTab
@@ -1885,7 +1915,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
                       className="btn btn-primary btn-xs"
                       onClick={() => void handleLaunchProfile(inst, true)}
                     >
-                      ▶ Играть
+                      {activeInstallsById[inst.id] || inst.status === "needs_setup" || !inst.mc_version ? "Подготовить игру" : "▶ Играть"}
                     </button>
                   ) : (
                     <button
@@ -1931,7 +1961,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
         onCreate={async (req) => {
           const created = await onCreate(req);
           setSelectedId(created.id);
-          setDetailTab("mods");
+          setDetailTab("versions");
           return created;
         }}
         onToast={onToast}

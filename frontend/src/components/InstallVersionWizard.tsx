@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { api } from "../api";
-import { useEscapeKey, useOverlayTransition } from "../hooks";
+import { useOverlayTransition } from "../hooks";
+import { useModalFocus } from "../hooks/useModalFocus";
 import { CloseIcon } from "../icons";
 import type {
   GameInstance,
@@ -22,7 +24,6 @@ interface InstallVersionWizardProps {
   onClose: () => void;
   onStartInstall: (req: InstallProfileVersionInput) => Promise<void>;
   onOpenJavaSettings: () => void;
-  onToast: (text: string, kind?: "info" | "ok" | "err") => void;
 }
 
 const LOADER_CARDS: Array<{ id: ModloaderKind; title: string; desc: string }> = [
@@ -48,14 +49,12 @@ export const InstallVersionWizard: React.FC<InstallVersionWizardProps> = ({
   open,
   instance,
   initialMCVersion = "",
-  initialLoader = "vanilla",
+  initialLoader,
   onClose,
   onStartInstall,
   onOpenJavaSettings,
-  onToast,
 }) => {
   const { mounted, shown } = useOverlayTransition(open, 220);
-  useEscapeKey(open, onClose);
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
   const [manifest, setManifest] = useState<MCVersionManifestResult | null>(null);
@@ -77,7 +76,9 @@ export const InstallVersionWizard: React.FC<InstallVersionWizardProps> = ({
   const [javaRec, setJavaRec] = useState<JavaRecommendationResponse | null>(null);
   const [createBackup, setCreateBackup] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
 
+  const dialogRef = useModalFocus(open && mounted, onClose, submitting);
   const listParentRef = useRef<HTMLDivElement | null>(null);
 
   const loadManifest = async (forceRefresh: boolean) => {
@@ -86,9 +87,7 @@ export const InstallVersionWizard: React.FC<InstallVersionWizardProps> = ({
     try {
       const res = await api.getMinecraftManifest(forceRefresh);
       setManifest(res);
-      if (!selectedMC) {
-        setSelectedMC(initialMCVersion || instance.mc_version || res.latest_release || res.versions[0]?.id || "");
-      }
+      setSelectedMC((current) => current || initialMCVersion || instance.mc_version || res.latest_release || res.versions[0]?.id || "");
     } catch (err) {
       setManifestError(String((err as Error).message || err));
     } finally {
@@ -112,6 +111,7 @@ export const InstallVersionWizard: React.FC<InstallVersionWizardProps> = ({
     setSelectedLoaderVer(instance.loader_version || "");
     setCreateBackup(instance.mods_count > 0 || Boolean(instance.mc_version));
     setSubmitting(false);
+    setSubmitError("");
     void loadManifest(false);
   }, [open, instance.id]);
 
@@ -154,7 +154,14 @@ export const InstallVersionWizard: React.FC<InstallVersionWizardProps> = ({
 
   useEffect(() => {
     if (!open || step !== 3 || !selectedMC) return;
-    api.recommendJavaForMC(selectedMC, selectedLoader).then(setJavaRec).catch(() => setJavaRec(null));
+    let active = true;
+    setJavaRec(null);
+    api.recommendJavaForMC(selectedMC, selectedLoader)
+      .then((recommendation) => {
+        if (active) setJavaRec(recommendation);
+      })
+      .catch(() => {});
+    return () => { active = false; };
   }, [open, step, selectedMC, selectedLoader]);
 
   const filteredVersions = useMemo(() => {
@@ -193,6 +200,7 @@ export const InstallVersionWizard: React.FC<InstallVersionWizardProps> = ({
   const handleConfirm = async () => {
     if (!selectedMC || submitting) return;
     setSubmitting(true);
+    setSubmitError("");
     try {
       await onStartInstall({
         instance_id: instance.id,
@@ -203,7 +211,7 @@ export const InstallVersionWizard: React.FC<InstallVersionWizardProps> = ({
       });
       onClose();
     } catch (err) {
-      onToast(`Не удалось запустить установку: ${(err as Error).message}`, "err");
+      setSubmitError(`Не удалось запустить установку: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setSubmitting(false);
     }
@@ -211,15 +219,15 @@ export const InstallVersionWizard: React.FC<InstallVersionWizardProps> = ({
 
   if (!mounted) return null;
 
-  return (
-    <div className={`modal-backdrop overlay-animated${shown ? " is-open" : ""}`} role="dialog" aria-modal="true" aria-hidden={!shown} onClick={onClose}>
-      <div className="modal-window modal-lg mh-wizard-modal" onClick={(e) => e.stopPropagation()}>
+  return createPortal(
+    <div className={`modal-backdrop overlay-animated${shown ? " is-open" : ""}`} aria-hidden={!shown} onClick={() => { if (!submitting) onClose(); }}>
+      <div ref={dialogRef} className="modal-window modal-lg mh-wizard-modal" role="dialog" aria-modal="true" aria-labelledby="install-version-title" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
-            <h2 className="modal-title">Установка Minecraft и загрузчика</h2>
+            <h2 id="install-version-title" className="modal-title">Установка Minecraft и загрузчика</h2>
             <p className="modal-subtitle">Профиль «{instance.name}» • Шаг {step} из 3</p>
           </div>
-          <button type="button" className="icon-close" aria-label="Закрыть" onClick={onClose}>
+          <button type="button" className="icon-close" aria-label="Закрыть" onClick={onClose} disabled={submitting}>
             <CloseIcon size={15} />
           </button>
         </div>
@@ -234,7 +242,7 @@ export const InstallVersionWizard: React.FC<InstallVersionWizardProps> = ({
           {step === 1 && (
             <>
               <div className="mh-wiz-toolbar">
-                <input type="search" className="text-input mh-inst-search" placeholder="Поиск версии (1.21.1, 1.20.1, 24w...)" value={search} onChange={(e) => setSearch(e.target.value)} autoFocus />
+                <input type="search" className="text-input mh-inst-search" placeholder="Поиск версии (1.21.1, 1.20.1, 24w...)" aria-label="Поиск версии Minecraft" value={search} onChange={(e) => setSearch(e.target.value)} />
                 <CustomSelect value={sortMode} options={SORT_VER_OPTS} onChange={setSortMode} className="cs-auto" ariaLabel="Сортировка версий" />
                 <button type="button" className={`btn btn-ghost btn-sm${manifestLoading ? " is-loading" : ""}`} disabled={manifestLoading} onClick={() => void loadManifest(true)}>Обновить</button>
               </div>
@@ -321,7 +329,7 @@ export const InstallVersionWizard: React.FC<InstallVersionWizardProps> = ({
               {!javaRec?.recommended && (
                 <div className="mh-inst-issue is-warn">
                   <div><strong>Внимание:</strong> совместимая Java {javaRec?.requirement.recommended_major || 21} не найдена.{selectedLoader === "forge" || selectedLoader === "neoforge" ? " Для выполнения процессоров Forge/NeoForge требуется установленная Java!" : " Установите Java в «Настройки → Java Runtime»."}</div>
-                  <button type="button" className="btn btn-ghost btn-xs" style={{ marginTop: 6 }} onClick={() => { onClose(); onOpenJavaSettings(); }}>Открыть настройки Java →</button>
+                  <button type="button" className="btn btn-ghost btn-xs" style={{ marginTop: 6 }} disabled={submitting} onClick={() => { onClose(); onOpenJavaSettings(); }}>Открыть настройки Java →</button>
                 </div>
               )}
               <div className="mh-info-callout">Загрузка выполнится через централизованный <strong>Download Manager</strong> с проверкой SHA-1. Существующие моды, конфиги, сохранения, ресурс-паки и шейдеры не будут удалены.</div>
@@ -329,6 +337,7 @@ export const InstallVersionWizard: React.FC<InstallVersionWizardProps> = ({
             </>
           )}
 
+          {submitError && <p className="inline-status is-err" role="alert">{submitError}</p>}
           <div className="mh-modal-actions-end" style={{ justifyContent: "space-between" }}>
             <div>{step > 1 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setStep((s) => (s === 3 ? 2 : 1))}>← Назад</button>}</div>
             <div style={{ display: "inline-flex", gap: 8 }}>
@@ -340,6 +349,7 @@ export const InstallVersionWizard: React.FC<InstallVersionWizardProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

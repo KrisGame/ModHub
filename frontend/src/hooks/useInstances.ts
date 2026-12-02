@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { desktopBridge, subscribeBackendEvents } from "../services/bridge";
+import { subscribeBackendEvents } from "../services/bridge";
 import { pushToast } from "../toastBus";
 import type {
   CreateInstanceInput,
   DeleteInstanceInput,
   DuplicateInstanceInput,
   GameInstance,
+  InstallProfileVersionInput,
   InstallProgressInfo,
   InstanceIntegrityReport,
   SharedStoragePaths,
@@ -23,12 +24,35 @@ function upsertInst(list: GameInstance[], nextItem: GameInstance): GameInstance[
   return [nextItem, ...list];
 }
 
+function updateInstallProgress(
+  current: Record<string, InstallProgressInfo>,
+  id: string,
+  progress: InstallProgressInfo | null,
+): Record<string, InstallProgressInfo> {
+  if (progress) return { ...current, [id]: progress };
+  if (!(id in current)) return current;
+  const next = { ...current };
+  delete next[id];
+  return next;
+}
+
 export function useInstances() {
   const [instances, setInstances] = useState<GameInstance[]>([]);
   const [paths, setPaths] = useState<SharedStoragePaths | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [activeInstallsById, setActiveInstallsById] = useState<Record<string, InstallProgressInfo>>({});
+  const installRevisions = useRef(new Map<string, symbol>());
+
+  const syncInstall = useCallback(async (id: string) => {
+    const revision = Symbol();
+    installRevisions.current.set(id, revision);
+    const progress = await api.getActiveProfileInstall(id);
+    setActiveInstallsById((current) => installRevisions.current.get(id) === revision
+      ? updateInstallProgress(current, id, progress)
+      : current);
+    return progress;
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -49,28 +73,19 @@ export function useInstances() {
 
   const activeInstallIDs = Object.keys(activeInstallsById).sort().join(",");
   useEffect(() => {
-    if (desktopBridge.isDesktop() || !activeInstallIDs) return;
+    if (!activeInstallIDs) return;
     let stopped = false;
     let timer: number | undefined;
     const poll = async () => {
       const ids = activeInstallIDs.split(",");
-      const results = await Promise.allSettled(ids.map((id) => api.getActiveProfileInstall(id)));
+      const results = await Promise.allSettled(ids.map(syncInstall));
       if (stopped) return;
-      setActiveInstallsById((current) => {
-        const next = { ...current };
-        results.forEach((result, index) => {
-          if (result.status !== "fulfilled" || !next[ids[index]]) return;
-          if (result.value) next[ids[index]] = result.value;
-          else delete next[ids[index]];
-        });
-        return next;
-      });
       if (results.some((result) => result.status === "fulfilled" && !result.value)) void refresh();
       timer = window.setTimeout(() => void poll(), 1500);
     };
     timer = window.setTimeout(() => void poll(), 1000);
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [activeInstallIDs, refresh]);
+  }, [activeInstallIDs, refresh, syncInstall]);
 
   useEffect(() => {
     return subscribeBackendEvents((ev) => {
@@ -84,43 +99,34 @@ export function useInstances() {
       } else if (ev.name === "instance.deleted" && ev.payload && typeof ev.payload === "object") {
         const rec = ev.payload as { id?: string };
         if (rec.id) {
-          setInstances((prev) => prev.filter((x) => x.id !== rec.id));
+          const id = rec.id;
+          installRevisions.current.delete(id);
+          setActiveInstallsById((current) => updateInstallProgress(current, id, null));
+          setInstances((prev) => prev.filter((x) => x.id !== id));
         }
       } else if (ev.name === "install.progress" && ev.payload && typeof ev.payload === "object") {
         const p = ev.payload as InstallProgressInfo;
         if (p.instance_id) {
-          setActiveInstallsById((prev) => ({ ...prev, [p.instance_id!]: p }));
+          const id = p.instance_id;
+          installRevisions.current.delete(id);
+          setActiveInstallsById((current) => updateInstallProgress(current, id, p));
         }
-      } else if (ev.name === "install.completed" && ev.payload && typeof ev.payload === "object") {
+      } else if (
+        (ev.name === "install.completed" || ev.name === "install.error" || ev.name === "install.cancelled")
+        && ev.payload && typeof ev.payload === "object"
+      ) {
         const p = ev.payload as InstallProgressInfo;
         if (p.instance_id) {
-          setActiveInstallsById((prev) => {
-            if (!(p.instance_id! in prev)) return prev;
-            const next = { ...prev };
-            delete next[p.instance_id!];
-            return next;
-          });
-          void api
-            .getInstance(p.instance_id)
-            .then((updated) => {
-              setInstances((prev) => upsertInst(prev, updated));
-            })
-            .catch(() => void refresh());
-        }
-      } else if ((ev.name === "install.error" || ev.name === "install.cancelled") && ev.payload && typeof ev.payload === "object") {
-        const p = ev.payload as InstallProgressInfo;
-        if (p.instance_id) {
-          setActiveInstallsById((prev) => {
-            if (!(p.instance_id! in prev)) return prev;
-            const next = { ...prev };
-            delete next[p.instance_id!];
-            return next;
-          });
+          const id = p.instance_id;
+          installRevisions.current.delete(id);
+          setActiveInstallsById((current) => updateInstallProgress(current, id, null));
           if (ev.name === "install.error" && p.error) {
             pushToast(`Подготовка профиля: ${p.error}`, "err");
+          } else if (ev.name === "install.cancelled") {
+            pushToast("Установка Minecraft отменена", "info");
           }
           void api
-            .getInstance(p.instance_id)
+            .getInstance(id)
             .then((updated) => {
               setInstances((prev) => upsertInst(prev, updated));
             })
@@ -142,30 +148,18 @@ export function useInstances() {
 
   const create = useCallback(async (req: CreateInstanceInput): Promise<GameInstance> => {
     const created = await api.createInstance(req);
-    setInstances((prev) => upsertInst(prev, created));
+    setInstances((prev) => prev.some((item) => item.id === created.id) ? prev : upsertInst(prev, created));
     if (created.mc_version && created.instance_type !== "empty") {
-      setActiveInstallsById((prev) => ({
-        ...prev,
-        [created.id]: {
-          instance_id: created.id,
-          mc_version: created.mc_version,
-          loader: created.instance_type,
-          loader_version: created.loader_version || "",
-          stage: "metadata",
-          message: "Подготовка загрузки компонентов Minecraft (без Java)...",
-          completed_files: 0,
-          total_files: 0,
-          progress: -1,
-          speed_bps: 0,
-          updated_at: Math.floor(Date.now() / 1000),
-        },
-      }));
-      pushToast(`Профиль «${created.name}» создан — скачиваются компоненты Minecraft (без Java)`, "ok");
-    } else {
-      pushToast(`Создан профиль «${created.name}»`, "ok");
+      void syncInstall(created.id).catch(() => {});
     }
+    pushToast(`Создан профиль «${created.name}»`, "ok");
     return created;
-  }, []);
+  }, [syncInstall]);
+
+  const startInstall = useCallback(async (req: InstallProfileVersionInput): Promise<void> => {
+    await api.installProfileVersion(req);
+    void syncInstall(req.instance_id).catch(() => {});
+  }, [syncInstall]);
 
   const update = useCallback(async (req: UpdateInstanceInput): Promise<GameInstance> => {
     const updated = await api.updateInstance(req);
@@ -210,6 +204,7 @@ export function useInstances() {
     activeInstallsById,
     refresh,
     create,
+    startInstall,
     update,
     duplicate,
     remove,

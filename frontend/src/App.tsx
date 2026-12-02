@@ -1552,6 +1552,7 @@ export const App: React.FC = () => {
             onClearModInstall={() => setModInstallTarget(null)}
             requestedInstanceSelect={requestedInstanceSelect}
             activeInstallsById={instanceMgr.activeInstallsById}
+            onStartInstall={instanceMgr.startInstall}
           />
         )}
 
