@@ -162,38 +162,38 @@ type UnresolvedDep struct {
 }
 
 type QuickFileResponse struct {
-	OK             bool              `json:"ok"`
-	File           *CartItem         `json:"file"`
-	ResolvedDeps   []CartItem        `json:"resolved_deps"`
+	OK               bool              `json:"ok"`
+	File             *CartItem         `json:"file"`
+	ResolvedDeps     []CartItem        `json:"resolved_deps"`
 	UnresolvedDeps   []UnresolvedDep   `json:"unresolved_deps,omitempty"`
 	NeedsConfirmDeps []DepTreeNode     `json:"needs_confirm_deps,omitempty"`
-	RequiredDeps   []DependencyRef   `json:"required_deps,omitempty"`
-	DepWarnings    []string          `json:"dep_warnings,omitempty"`
-	DepErrors      map[string]string `json:"dep_errors,omitempty"`
-	DepStatus      string            `json:"dep_status,omitempty"`
-	ManifestStatus string            `json:"manifest_status,omitempty"`
-	Reason         string            `json:"reason,omitempty"`
+	RequiredDeps     []DependencyRef   `json:"required_deps,omitempty"`
+	DepWarnings      []string          `json:"dep_warnings,omitempty"`
+	DepErrors        map[string]string `json:"dep_errors,omitempty"`
+	DepStatus        string            `json:"dep_status,omitempty"`
+	ManifestStatus   string            `json:"manifest_status,omitempty"`
+	Reason           string            `json:"reason,omitempty"`
 }
 
 type SearchParams struct {
-	Query          string
-	ContentType    string
-	Version        string
-	LoadersIn      []string
-	LoadersOut     []string
-	CategoriesIn   []string
-	CategoriesOut  []string
-	CatMode        string
-	Env            string
-	UpdatedWithin  int
-	HideAbandoned  bool
-	Sort           string
-	Sources        []string
-	AutoMerge      bool
-	Page           int
-	Limit          int
-	MROffset       int
-	CFOffset       int
+	Query         string
+	ContentType   string
+	Version       string
+	LoadersIn     []string
+	LoadersOut    []string
+	CategoriesIn  []string
+	CategoriesOut []string
+	CatMode       string
+	Env           string
+	UpdatedWithin int
+	HideAbandoned bool
+	Sort          string
+	Sources       []string
+	AutoMerge     bool
+	Page          int
+	Limit         int
+	MROffset      int
+	CFOffset      int
 }
 
 type SearchResponse struct {
@@ -288,6 +288,7 @@ type DownloadTaskRecord struct {
 	DestPath        string `json:"dest_path"`
 	TempPath        string `json:"temp_path"`
 	TotalBytes      int64  `json:"total_bytes"`
+	ExpectedSize    int64  `json:"expected_size"`
 	DownloadedBytes int64  `json:"downloaded_bytes"`
 	ChecksumAlgo    string `json:"checksum_algo"`
 	ChecksumValue   string `json:"checksum_value"`
@@ -335,7 +336,6 @@ type IndexStatus struct {
 	RDepsCount   int  `json:"rdeps_count"`
 	Syncing      bool `json:"syncing"`
 }
-
 
 type ProxyInfo struct {
 	Mode    string `json:"mode"`

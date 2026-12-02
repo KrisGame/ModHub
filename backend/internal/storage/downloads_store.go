@@ -18,10 +18,10 @@ func (d *Database) UpsertDownloadTask(rec domain.DownloadTaskRecord) error {
 	_, err := d.writeDB.Exec(`
 		INSERT INTO download_tasks (
 			id, name, category, url, dest_path, temp_path,
-			total_bytes, downloaded_bytes, checksum_algo, checksum_value,
+			total_bytes, expected_size, downloaded_bytes, checksum_algo, checksum_value,
 			integrity_note, status, error_msg, attempts, max_retries,
 			supports_range, max_bytes, group_id, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name=excluded.name,
 			category=excluded.category,
@@ -29,6 +29,7 @@ func (d *Database) UpsertDownloadTask(rec domain.DownloadTaskRecord) error {
 			dest_path=excluded.dest_path,
 			temp_path=excluded.temp_path,
 			total_bytes=excluded.total_bytes,
+			expected_size=excluded.expected_size,
 			downloaded_bytes=excluded.downloaded_bytes,
 			checksum_algo=excluded.checksum_algo,
 			checksum_value=excluded.checksum_value,
@@ -43,7 +44,7 @@ func (d *Database) UpsertDownloadTask(rec domain.DownloadTaskRecord) error {
 			updated_at=excluded.updated_at
 	`,
 		rec.ID, rec.Name, rec.Category, rec.URL, rec.DestPath, rec.TempPath,
-		rec.TotalBytes, rec.DownloadedBytes, rec.ChecksumAlgo, rec.ChecksumValue,
+		rec.TotalBytes, rec.ExpectedSize, rec.DownloadedBytes, rec.ChecksumAlgo, rec.ChecksumValue,
 		rec.IntegrityNote, rec.Status, rec.ErrorMsg, rec.Attempts, rec.MaxRetries,
 		supRange, rec.MaxBytes, rec.GroupID, rec.CreatedAt, rec.UpdatedAt,
 	)
@@ -56,7 +57,7 @@ func (d *Database) ListDownloadTasks() ([]domain.DownloadTaskRecord, error) {
 	}
 	rows, err := d.readDB.Query(`
 		SELECT id, name, category, url, dest_path, temp_path,
-		       total_bytes, downloaded_bytes, checksum_algo, checksum_value,
+		       total_bytes, expected_size, downloaded_bytes, checksum_algo, checksum_value,
 		       integrity_note, status, error_msg, attempts, max_retries,
 		       supports_range, max_bytes, group_id, created_at, updated_at
 		FROM download_tasks
@@ -72,7 +73,7 @@ func (d *Database) ListDownloadTasks() ([]domain.DownloadTaskRecord, error) {
 		var supRange int
 		if err := rows.Scan(
 			&rec.ID, &rec.Name, &rec.Category, &rec.URL, &rec.DestPath, &rec.TempPath,
-			&rec.TotalBytes, &rec.DownloadedBytes, &rec.ChecksumAlgo, &rec.ChecksumValue,
+			&rec.TotalBytes, &rec.ExpectedSize, &rec.DownloadedBytes, &rec.ChecksumAlgo, &rec.ChecksumValue,
 			&rec.IntegrityNote, &rec.Status, &rec.ErrorMsg, &rec.Attempts, &rec.MaxRetries,
 			&supRange, &rec.MaxBytes, &rec.GroupID, &rec.CreatedAt, &rec.UpdatedAt,
 		); err == nil {

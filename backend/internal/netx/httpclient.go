@@ -26,20 +26,20 @@ type CacheStore interface {
 }
 
 type HTTPClient struct {
-	ctx           context.Context
-	transport     *http.Transport
-	dlTransport   *http.Transport
-	apiClient     *http.Client
-	browserClient *http.Client
+	ctx              context.Context
+	transport        *http.Transport
+	dlTransport      *http.Transport
+	apiClient        *http.Client
+	browserClient    *http.Client
 	dlClient         *http.Client
 	launcherDLClient *http.Client
 	dlValidator      func(string) (*url.URL, error)
 	launcherDLVal    func(string) (*url.URL, error)
-	db            CacheStore
-	semMR         chan struct{}
-	semCFAPI      chan struct{}
-	semCFWeb      chan struct{}
-	sfJSON        *storage.SingleFlight[[]byte]
+	db               CacheStore
+	semMR            chan struct{}
+	semCFAPI         chan struct{}
+	semCFWeb         chan struct{}
+	sfJSON           *storage.SingleFlight[[]byte]
 }
 
 func NewHTTPClient(db CacheStore) *HTTPClient {
@@ -84,11 +84,11 @@ func NewHTTPClient(db CacheStore) *HTTPClient {
 		},
 		dlValidator:   ValidateDownloadURL,
 		launcherDLVal: ValidateLauncherDownloadURL,
-		db:          db,
-		semMR:       make(chan struct{}, 10),
-		semCFAPI:    make(chan struct{}, 4),
-		semCFWeb:    make(chan struct{}, 3),
-		sfJSON:      storage.NewSingleFlight[[]byte](),
+		db:            db,
+		semMR:         make(chan struct{}, 10),
+		semCFAPI:      make(chan struct{}, 4),
+		semCFWeb:      make(chan struct{}, 3),
+		sfJSON:        storage.NewSingleFlight[[]byte](),
 	}
 }
 
@@ -594,7 +594,6 @@ func (c *HTTPClient) DownloadBytes(rawURL string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-
 func (c *HTTPClient) probeEndpoint(rawURL string, headers map[string]string) domain.EndpointProbe {
 	start := time.Now()
 	probeClient := &http.Client{Timeout: 8 * time.Second, Transport: c.transport}
@@ -766,6 +765,11 @@ func (c *HTTPClient) ValidateLauncherURL(rawURL string) (*url.URL, error) {
 // OpenLauncherStream validates rawURL (and every redirect target) against the launcher allowlist
 // and opens a streaming GET request with optional HTTP Range resumption (rangeStart > 0).
 func (c *HTTPClient) OpenLauncherStream(ctx context.Context, rawURL string, rangeStart, maxBytes int64) (*http.Response, error) {
+	return c.OpenLauncherStreamIfRange(ctx, rawURL, rangeStart, maxBytes, "")
+}
+
+// OpenLauncherStreamIfRange adds a representation validator to a ranged request.
+func (c *HTTPClient) OpenLauncherStreamIfRange(ctx context.Context, rawURL string, rangeStart, maxBytes int64, ifRange string) (*http.Response, error) {
 	if ctx == nil {
 		ctx = c.ReqCtx()
 	}
@@ -785,8 +789,12 @@ func (c *HTTPClient) OpenLauncherStream(ctx context.Context, rawURL string, rang
 		return nil, err
 	}
 	req.Header.Set("User-Agent", domain.UserAgent)
+	req.Header.Set("Accept-Encoding", "identity")
 	if rangeStart > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", rangeStart))
+		if ifRange != "" {
+			req.Header.Set("If-Range", ifRange)
+		}
 	}
 	client := c.launcherDLClient
 	if client == nil {

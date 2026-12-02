@@ -46,7 +46,13 @@ func DefaultMigrations() []Migration {
 		{Version: 11, Name: "modpacks_manager_tables", Up: mig011ModpacksManagerTables},
 		{Version: 12, Name: "principal_covering_indexes", Up: mig012PrincipalCoveringIndexes},
 		{Version: 13, Name: "account_type_column", Up: mig013AccountTypeColumn},
+		{Version: 14, Name: "download_expected_size", Up: mig014DownloadExpectedSize},
 	}
+}
+
+func mig014DownloadExpectedSize(tx *sql.Tx) error {
+	_, err := tx.Exec(`ALTER TABLE download_tasks ADD COLUMN expected_size INTEGER NOT NULL DEFAULT 0`)
+	return err
 }
 
 func mig001InitialCoreTables(tx *sql.Tx) error {

@@ -24,13 +24,13 @@ import (
 )
 
 const (
-	defaultMaxConcurrent   = 4
-	minConcurrent          = 1
-	maxConcurrentCap       = 32
-	defaultMaxRetries      = 3
-	maxQueuedTasksCap      = 50000
-	progressEmitInterval   = 140 * time.Millisecond
-	diskMarginBytes        = 4 * 1024 * 1024 // 4 MB safety headroom
+	defaultMaxConcurrent = 4
+	minConcurrent        = 1
+	maxConcurrentCap     = 32
+	defaultMaxRetries    = 3
+	maxQueuedTasksCap    = 50000
+	progressEmitInterval = 140 * time.Millisecond
+	diskMarginBytes      = 4 * 1024 * 1024 // 4 MB safety headroom
 )
 
 var (
@@ -43,15 +43,25 @@ var (
 )
 
 type taskEntry struct {
-	rec        domain.DownloadTaskRecord
-	speedBps   float64
-	etaSecs    int64
-	verified   bool
-	lastEmit   time.Time
-	activeCtx  context.Context
-	cancelFn   context.CancelFunc
-	stopReason Status // StatusPaused or StatusCancelled when stopped externally
-	doneCh     chan struct{}
+	rec          domain.DownloadTaskRecord
+	speedBps     float64
+	etaSecs      int64
+	verified     bool
+	lastEmit     time.Time
+	cancelFn     context.CancelFunc
+	stopReason   Status // belongs to the current worker until it exits
+	restartClean bool   // Retry requested while the current worker still owns the partial file
+	completion   *taskCompletion
+	partial      representation
+}
+
+type taskCompletion struct {
+	done chan struct{}
+	view TaskView
+}
+
+func newCompletion() *taskCompletion {
+	return &taskCompletion{done: make(chan struct{})}
 }
 
 // Manager is the centralized, content-agnostic Download Manager shared by all ModHub subsystems.
@@ -135,6 +145,16 @@ func (m *Manager) restoreFromStore() {
 
 	now := time.Now().Unix()
 	toSchedule := false
+	livePartials := make(map[string]bool)
+	for _, rec := range records {
+		if isLiveStatus(Status(rec.Status)) {
+			p := rec.TempPath
+			if p == "" {
+				p = rec.DestPath + ".mhpart"
+			}
+			livePartials[normalizeDestKey(p)] = true
+		}
+	}
 	for _, rec := range records {
 		// Clean up corrupt or incomplete records without losing healthy tasks
 		if strings.TrimSpace(rec.ID) == "" || strings.TrimSpace(rec.URL) == "" || strings.TrimSpace(rec.DestPath) == "" {
@@ -145,7 +165,7 @@ func (m *Manager) restoreFromStore() {
 		switch st {
 		case StatusCompleted, StatusCancelled, StatusError:
 			// Completed/cancelled/error tasks never auto-restart; clean any leftover temp files
-			if rec.TempPath != "" {
+			if rec.TempPath != "" && !livePartials[normalizeDestKey(rec.TempPath)] {
 				_ = os.Remove(rec.TempPath)
 			}
 			te := &taskEntry{
@@ -176,7 +196,7 @@ func (m *Manager) restoreFromStore() {
 			}
 			m.activeDestPaths[destKey] = rec.ID
 			_ = m.store.UpsertDownloadTask(rec)
-			m.tasks[rec.ID] = &taskEntry{rec: rec, etaSecs: -1, doneCh: make(chan struct{})}
+			m.tasks[rec.ID] = &taskEntry{rec: rec, etaSecs: -1, completion: newCompletion()}
 
 		case StatusPending, StatusQueued, StatusDownloading, StatusVerifying:
 			// Validate URL security before safely recovering interrupted task
@@ -213,7 +233,7 @@ func (m *Manager) restoreFromStore() {
 			rec.UpdatedAt = now
 			m.activeDestPaths[destKey] = rec.ID
 			_ = m.store.UpsertDownloadTask(rec)
-			m.tasks[rec.ID] = &taskEntry{rec: rec, etaSecs: -1, doneCh: make(chan struct{})}
+			m.tasks[rec.ID] = &taskEntry{rec: rec, etaSecs: -1, completion: newCompletion()}
 			m.queue = append(m.queue, rec.ID)
 			toSchedule = true
 
@@ -349,6 +369,7 @@ func (m *Manager) Enqueue(req DownloadRequest) (TaskView, error) {
 		DestPath:      cleanDest,
 		TempPath:      cleanDest + ".mhpart",
 		TotalBytes:    req.ExpectedSize,
+		ExpectedSize:  req.ExpectedSize,
 		ChecksumAlgo:  string(algo),
 		ChecksumValue: val,
 		Status:        string(StatusQueued),
@@ -359,9 +380,9 @@ func (m *Manager) Enqueue(req DownloadRequest) (TaskView, error) {
 		UpdatedAt:     now,
 	}
 	te := &taskEntry{
-		rec:     rec,
-		etaSecs: -1,
-		doneCh:  make(chan struct{}),
+		rec:        rec,
+		etaSecs:    -1,
+		completion: newCompletion(),
 	}
 	m.tasks[id] = te
 	m.activeDestPaths[destKey] = id
@@ -390,15 +411,12 @@ func (m *Manager) Wait(ctx context.Context, id string) (TaskView, error) {
 		m.mu.Unlock()
 		return v, nil
 	}
-	doneCh := te.doneCh
+	completion := te.completion
 	m.mu.Unlock()
 
-	if doneCh == nil {
-		return m.GetTask(id)
-	}
 	select {
-	case <-doneCh:
-		return m.GetTask(id)
+	case <-completion.done:
+		return completion.view, nil
 	case <-ctx.Done():
 		return TaskView{}, ctx.Err()
 	}
@@ -506,11 +524,12 @@ func (m *Manager) Resume(id string) (TaskView, error) {
 		return TaskView{}, ErrDuplicateDest
 	}
 	m.activeDestPaths[destKey] = id
-	te.stopReason = ""
 	te.rec.Status = string(StatusQueued)
 	te.rec.ErrorMsg = ""
 	te.rec.UpdatedAt = time.Now().Unix()
-	m.queue = append(m.queue, id)
+	if te.cancelFn == nil {
+		m.queue = append(m.queue, id)
+	}
 	m.persistLocked(te)
 	v := te.snapshot()
 	sum := m.buildSummaryLocked()
@@ -531,10 +550,10 @@ func (m *Manager) Cancel(id string) (TaskView, error) {
 		return TaskView{}, ErrTaskNotFound
 	}
 	st := Status(te.rec.Status)
-	if st == StatusCompleted {
+	if st == StatusCompleted || st == StatusError {
 		v := te.snapshot()
 		m.mu.Unlock()
-		return v, fmt.Errorf("загрузка уже завершена")
+		return v, fmt.Errorf("загрузка уже завершена (статус: %s)", st)
 	}
 	if st == StatusCancelled {
 		v := te.snapshot()
@@ -554,13 +573,11 @@ func (m *Manager) Cancel(id string) (TaskView, error) {
 	} else {
 		// Not currently running in a worker -> clean up immediately
 		m.releaseDestLocked(te)
-		if te.rec.TempPath != "" {
-			_ = os.Remove(te.rec.TempPath)
-		}
-		te.rec.DownloadedBytes = 0
-		m.closeDoneLocked(te)
+		_ = te.discardPartial()
 	}
+	te.rec.DownloadedBytes = 0
 	m.persistLocked(te)
+	m.closeDoneLocked(te)
 	v := te.snapshot()
 	sum := m.buildSummaryLocked()
 	m.mu.Unlock()
@@ -611,11 +628,16 @@ func (m *Manager) Retry(id string) (TaskView, error) {
 		m.mu.Unlock()
 		return TaskView{}, ErrDuplicateDest
 	}
-	if te.rec.TempPath != "" {
-		_ = os.Remove(te.rec.TempPath)
+	if te.cancelFn == nil {
+		if err := te.discardPartial(); err != nil {
+			m.mu.Unlock()
+			return TaskView{}, err
+		}
+		m.queue = append(m.queue, id)
+	} else {
+		te.restartClean = true
 	}
 	m.activeDestPaths[destKey] = id
-	te.stopReason = ""
 	te.rec.Status = string(StatusQueued)
 	te.rec.ErrorMsg = ""
 	te.rec.DownloadedBytes = 0
@@ -625,8 +647,9 @@ func (m *Manager) Retry(id string) (TaskView, error) {
 	te.speedBps = 0
 	te.etaSecs = -1
 	te.verified = false
-	te.doneCh = make(chan struct{})
-	m.queue = append(m.queue, id)
+	te.rec.TotalBytes = te.rec.ExpectedSize
+	te.rec.SupportsRange = false
+	te.completion = newCompletion()
 	m.persistLocked(te)
 	v := te.snapshot()
 	sum := m.buildSummaryLocked()
@@ -646,7 +669,7 @@ func (m *Manager) Remove(id string) error {
 		return ErrTaskNotFound
 	}
 	st := Status(te.rec.Status)
-	if !isTerminalStatus(st) {
+	if !isTerminalStatus(st) || te.cancelFn != nil {
 		m.mu.Unlock()
 		return fmt.Errorf("нельзя удалить активную загрузку (сначала отмените её)")
 	}
@@ -667,14 +690,14 @@ func (m *Manager) pruneFinishedTasksLocked() int {
 	removed := 0
 	for id, te := range m.tasks {
 		st := Status(te.rec.Status)
-		if st == StatusCompleted || st == StatusCancelled || st == StatusError {
+		if isTerminalStatus(st) && te.cancelFn == nil {
 			delete(m.tasks, id)
 			m.releaseDestLocked(te)
+			if m.store != nil {
+				_ = m.store.DeleteDownloadTask(id)
+			}
 			removed++
 		}
-	}
-	if m.store != nil && removed > 0 {
-		_ = m.store.DeleteDownloadTasksByStatuses([]string{string(StatusCompleted), string(StatusCancelled), string(StatusError)})
 	}
 	return removed
 }
@@ -707,11 +730,12 @@ func (m *Manager) releaseDestLocked(te *taskEntry) {
 }
 
 func (m *Manager) closeDoneLocked(te *taskEntry) {
-	if te.doneCh != nil {
+	if completion := te.completion; completion != nil {
 		select {
-		case <-te.doneCh:
+		case <-completion.done:
 		default:
-			close(te.doneCh)
+			completion.view = te.snapshot()
+			close(completion.done)
 		}
 	}
 }
@@ -728,7 +752,6 @@ func (m *Manager) scheduleLocked() {
 			continue
 		}
 		taskCtx, cancel := context.WithCancel(m.baseCtx)
-		te.activeCtx = taskCtx
 		te.cancelFn = cancel
 		te.stopReason = ""
 		te.rec.Status = string(StatusDownloading)
@@ -743,17 +766,41 @@ func (m *Manager) scheduleLocked() {
 func (m *Manager) runWorker(te *taskEntry, taskCtx context.Context) {
 	defer func() {
 		m.mu.Lock()
-		if te.cancelFn != nil {
-			te.cancelFn()
-			te.cancelFn = nil
+		te.cancelFn()
+		te.cancelFn = nil
+		// Pause/Cancel already publish the user-visible state. Their worker retains
+		// the file until all I/O has stopped, including when Resume/Retry is queued.
+		var cleanupErr error
+		if te.stopReason == StatusCancelled || te.restartClean {
+			cleanupErr = te.discardPartial()
+			if Status(te.rec.Status) == StatusCancelled {
+				m.releaseDestLocked(te)
+			}
 		}
-		te.activeCtx = nil
+		te.restartClean = false
+		te.stopReason = ""
 		te.speedBps = 0
 		te.etaSecs = -1
 		m.activeCount--
+		var failed *TaskView
+		if Status(te.rec.Status) == StatusQueued {
+			if cleanupErr == nil {
+				m.queue = append(m.queue, te.rec.ID)
+			} else {
+				v := m.failTaskLocked(te, cleanupErr)
+				m.releaseDestLocked(te)
+				failed = &v
+			}
+		} else if Status(te.rec.Status) == StatusError {
+			m.releaseDestLocked(te)
+		}
 		m.scheduleLocked()
 		sum := m.buildSummaryLocked()
 		m.mu.Unlock()
+		if failed != nil {
+			m.emitEvent(events.EventDownloadError, *failed)
+			m.emitEvent(events.EventDownloadStatus, *failed)
+		}
 		m.emitEvent(events.EventDownloadSummary, sum)
 		m.wg.Done()
 	}()
@@ -770,12 +817,11 @@ func (m *Manager) runWorker(te *taskEntry, taskCtx context.Context) {
 
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
+		m.mu.Lock()
 		if taskCtx.Err() != nil {
-			m.handleInterruption(te)
+			m.mu.Unlock()
 			return
 		}
-
-		m.mu.Lock()
 		te.rec.Attempts = attempt + 1
 		te.rec.Status = string(StatusDownloading)
 		te.rec.UpdatedAt = time.Now().Unix()
@@ -787,7 +833,6 @@ func (m *Manager) runWorker(te *taskEntry, taskCtx context.Context) {
 			return
 		}
 		if taskCtx.Err() != nil {
-			m.handleInterruption(te)
 			return
 		}
 		lastErr = err
@@ -801,70 +846,35 @@ func (m *Manager) runWorker(te *taskEntry, taskCtx context.Context) {
 			delay = 8 * time.Second
 		}
 		if !netx.SleepCtx(taskCtx, delay) {
-			m.handleInterruption(te)
 			return
 		}
 	}
 
-	m.failTask(te, lastErr)
-}
-
-func (m *Manager) handleInterruption(te *taskEntry) {
 	m.mu.Lock()
-	reason := te.stopReason
-	if m.closed && reason == "" {
-		// Graceful shutdown while downloading: keep .mhpart & persist state for safe recovery on next launch
-		te.rec.UpdatedAt = time.Now().Unix()
-		m.persistLocked(te)
+	if taskCtx.Err() != nil {
 		m.mu.Unlock()
 		return
-	}
-	if reason == StatusPaused {
-		te.rec.Status = string(StatusPaused)
-		te.rec.UpdatedAt = time.Now().Unix()
-		m.persistLocked(te)
-		v := te.snapshot()
-		m.mu.Unlock()
-		m.emitEvent(events.EventDownloadPaused, v)
-		m.emitEvent(events.EventDownloadStatus, v)
-		return
-	}
-	// Cancelled
-	te.rec.Status = string(StatusCancelled)
-	te.rec.ErrorMsg = ""
-	te.rec.DownloadedBytes = 0
-	te.rec.UpdatedAt = time.Now().Unix()
-	if te.rec.TempPath != "" {
-		_ = os.Remove(te.rec.TempPath)
 	}
 	m.releaseDestLocked(te)
-	m.persistLocked(te)
-	m.closeDoneLocked(te)
-	v := te.snapshot()
+	v := m.failTaskLocked(te, lastErr)
 	m.mu.Unlock()
-	m.emitEvent(events.EventDownloadCancelled, v)
+	m.emitEvent(events.EventDownloadError, v)
 	m.emitEvent(events.EventDownloadStatus, v)
 }
 
-func (m *Manager) failTask(te *taskEntry, err error) {
+func (m *Manager) failTaskLocked(te *taskEntry, err error) TaskView {
 	msg := "неизвестная ошибка загрузки"
 	if err != nil {
 		msg = err.Error()
 	}
-	m.mu.Lock()
 	te.rec.Status = string(StatusError)
 	te.rec.ErrorMsg = msg
 	te.rec.UpdatedAt = time.Now().Unix()
 	te.speedBps = 0
 	te.etaSecs = -1
-	m.releaseDestLocked(te)
 	m.persistLocked(te)
 	m.closeDoneLocked(te)
-	v := te.snapshot()
-	m.mu.Unlock()
-
-	m.emitEvent(events.EventDownloadError, v)
-	m.emitEvent(events.EventDownloadStatus, v)
+	return te.snapshot()
 }
 
 // executeAttempt runs one streaming download + verification + atomic commit attempt.
@@ -874,7 +884,7 @@ func (m *Manager) executeAttempt(ctx context.Context, te *taskEntry) (bool, erro
 	rawURL := te.rec.URL
 	destPath := te.rec.DestPath
 	tempPath := te.rec.TempPath
-	expectedSize := te.rec.TotalBytes
+	expectedSize := te.rec.ExpectedSize
 	maxBytes := te.rec.MaxBytes
 	checksumAlgo := ChecksumAlgo(te.rec.ChecksumAlgo)
 	checksumVal := te.rec.ChecksumValue
@@ -882,6 +892,9 @@ func (m *Manager) executeAttempt(ctx context.Context, te *taskEntry) (bool, erro
 
 	if maxBytes <= 0 {
 		maxBytes = netx.MaxLauncherDownloadBytes
+	}
+	if expectedSize > maxBytes {
+		return false, fmt.Errorf("ожидаемый размер файла (%d байт) превышает лимит (%d байт)", expectedSize, maxBytes)
 	}
 	parentDir := filepath.Dir(destPath)
 	if err := os.MkdirAll(parentDir, 0o755); err != nil {
@@ -892,10 +905,15 @@ func (m *Manager) executeAttempt(ctx context.Context, te *taskEntry) (bool, erro
 	var existingBytes int64
 	if info, err := os.Stat(tempPath); err == nil && !info.IsDir() {
 		existingBytes = info.Size()
-		if expectedSize > 0 && existingBytes > expectedSize {
-			_ = os.Remove(tempPath)
-			existingBytes = 0
+	}
+	if existingBytes > maxBytes || (expectedSize > 0 && existingBytes > expectedSize) {
+		if err := te.discardPartial(); err != nil {
+			return false, err
 		}
+		existingBytes = 0
+	}
+	if checksumAlgo == ChecksumNone && te.partial.etag == "" {
+		existingBytes = 0
 	}
 
 	// Pre-check disk space when total size is already known
@@ -911,14 +929,19 @@ func (m *Manager) executeAttempt(ctx context.Context, te *taskEntry) (bool, erro
 
 	// If partial file already equals expected size and checksum is provided, try verifying before network call
 	if expectedSize > 0 && existingBytes == expectedSize && checksumAlgo != ChecksumNone {
-		if ok, _ := verifyFileIntegrity(tempPath, expectedSize, checksumAlgo, checksumVal); ok {
-			return m.commitVerifiedFile(te, tempPath, destPath, expectedSize, checksumAlgo)
+		if ok, _ := verifyFileIntegrity(ctx, tempPath, expectedSize, checksumAlgo, checksumVal); ok {
+			return m.commitVerifiedFile(ctx, te, tempPath, destPath, expectedSize, checksumAlgo)
 		}
-		_ = os.Remove(tempPath)
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if err := te.discardPartial(); err != nil {
+			return false, err
+		}
 		existingBytes = 0
 	}
 
-	resp, err := m.httpClient.OpenLauncherStream(ctx, rawURL, existingBytes, maxBytes)
+	resp, err := m.httpClient.OpenLauncherStreamIfRange(ctx, rawURL, existingBytes, maxBytes, te.partial.etag)
 	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
@@ -935,41 +958,52 @@ func (m *Manager) executeAttempt(ctx context.Context, te *taskEntry) (bool, erro
 			strings.Contains(low, "превышает лимит")
 		return !permanent, err
 	}
-	defer resp.Body.Close()
-
 	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
-		// Existing .mhpart may already be complete or mismatched -> discard and restart cleanly from 0
-		_ = resp.Body.Close()
 		if existingBytes > 0 && checksumAlgo != ChecksumNone {
-			if ok, _ := verifyFileIntegrity(tempPath, expectedSize, checksumAlgo, checksumVal); ok {
-				return m.commitVerifiedFile(te, tempPath, destPath, existingBytes, checksumAlgo)
+			_ = resp.Body.Close()
+			if ok, _ := verifyFileIntegrity(ctx, tempPath, expectedSize, checksumAlgo, checksumVal); ok {
+				return m.commitVerifiedFile(ctx, te, tempPath, destPath, existingBytes, checksumAlgo)
 			}
 		}
-		_ = os.Remove(tempPath)
-		return true, fmt.Errorf("сервер отклонил диапазон (HTTP 416), перезапуск загрузки")
 	}
 
-	// Determine whether server honored HTTP Range (206) or fell back to full 200 OK
-	resumed := false
-	supportsRange := strings.EqualFold(strings.TrimSpace(resp.Header.Get("Accept-Ranges")), "bytes")
-	if existingBytes > 0 && resp.StatusCode == http.StatusPartialContent {
-		resumed = true
-		supportsRange = true
-	} else if existingBytes > 0 && resp.StatusCode == http.StatusOK {
-		// Server ignored Range header: restart cleanly from byte 0 so file is NEVER corrupted
+	var totalBytes int64
+	var resumed bool
+	if resp.StatusCode == http.StatusPartialContent {
+		totalBytes, resumed = resumedSize(resp, existingBytes, expectedSize, te.partial)
+	}
+	if existingBytes > 0 && !resumed && resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if err := te.discardPartial(); err != nil {
+			return false, err
+		}
+		resp, err = m.httpClient.OpenLauncherStreamIfRange(ctx, rawURL, 0, maxBytes, "")
+		if err != nil {
+			return true, err
+		}
+	}
+	defer resp.Body.Close()
+	if resp.Uncompressed || (resp.Header.Get("Content-Encoding") != "" && !strings.EqualFold(resp.Header.Get("Content-Encoding"), "identity")) {
+		return false, fmt.Errorf("сервер не вернул исходные байты файла")
+	}
+	totalKnown := resumed || expectedSize > 0 || resp.ContentLength >= 0
+	if !resumed {
+		if resp.StatusCode != http.StatusOK {
+			return false, fmt.Errorf("неожиданный HTTP %d при полной загрузке", resp.StatusCode)
+		}
 		existingBytes = 0
-		resumed = false
-		supportsRange = false
-	}
-
-	totalBytes := expectedSize
-	if resp.ContentLength > 0 {
-		if resumed {
-			totalBytes = existingBytes + resp.ContentLength
-		} else {
+		totalBytes = expectedSize
+		if resp.ContentLength >= 0 {
+			if expectedSize > 0 && resp.ContentLength != expectedSize {
+				return false, fmt.Errorf("несовпадение размера файла: получено %d, ожидалось %d", resp.ContentLength, expectedSize)
+			}
 			totalBytes = resp.ContentLength
 		}
 	}
+	supportsRange := resumed || strings.EqualFold(strings.TrimSpace(resp.Header.Get("Accept-Ranges")), "bytes")
 	if totalBytes > maxBytes {
 		return false, fmt.Errorf("размер файла (%d МБ) превышает лимит (%d МБ)", totalBytes/(1024*1024), maxBytes/(1024*1024))
 	}
@@ -993,9 +1027,15 @@ func (m *Manager) executeAttempt(ctx context.Context, te *taskEntry) (bool, erro
 	if err != nil {
 		return false, fmt.Errorf("ошибка открытия временного файла: %w", err)
 	}
+	te.partial = responseRepresentation(resp)
 
 	downloaded := existingBytes
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		_ = f.Close()
+		return false, err
+	}
 	te.rec.TotalBytes = totalBytes
 	te.rec.DownloadedBytes = downloaded
 	te.rec.SupportsRange = supportsRange
@@ -1021,6 +1061,13 @@ func (m *Manager) executeAttempt(ctx context.Context, te *taskEntry) (bool, erro
 				_ = f.Close()
 				_ = os.Remove(tempPath)
 				return false, fmt.Errorf("превышен максимальный размер файла (%d МБ)", maxBytes/(1024*1024))
+			}
+			if totalKnown && downloaded > totalBytes {
+				_ = f.Close()
+				if err := te.discardPartial(); err != nil {
+					return false, err
+				}
+				return resumed, fmt.Errorf("несовпадение размера файла: получено не менее %d, ожидалось %d", downloaded, totalBytes)
 			}
 			nw, werr := f.Write(buf[:n])
 			if werr != nil || nw != n {
@@ -1052,6 +1099,11 @@ func (m *Manager) executeAttempt(ctx context.Context, te *taskEntry) (bool, erro
 				}
 
 				m.mu.Lock()
+				if err := ctx.Err(); err != nil {
+					m.mu.Unlock()
+					_ = f.Close()
+					return false, err
+				}
 				te.rec.DownloadedBytes = downloaded
 				te.speedBps = emaSpeed
 				te.etaSecs = eta
@@ -1084,11 +1136,12 @@ func (m *Manager) executeAttempt(ctx context.Context, te *taskEntry) (bool, erro
 		if rerr != nil {
 			_ = f.Sync()
 			_ = f.Close()
-			if ctx.Err() != nil {
-				return false, ctx.Err()
-			}
 			// Persist current progress before transient retry so Range resume picks up cleanly
 			m.mu.Lock()
+			if err := ctx.Err(); err != nil {
+				m.mu.Unlock()
+				return false, err
+			}
 			te.rec.DownloadedBytes = downloaded
 			te.rec.UpdatedAt = time.Now().Unix()
 			m.persistLocked(te)
@@ -1106,12 +1159,16 @@ func (m *Manager) executeAttempt(ctx context.Context, te *taskEntry) (bool, erro
 	}
 
 	// Verify downloaded size if Content-Length / ExpectedSize was known
-	if totalBytes > 0 && downloaded != totalBytes {
+	if totalKnown && downloaded != totalBytes {
 		return true, fmt.Errorf("неполная загрузка: получено %d из %d байт", downloaded, totalBytes)
 	}
 
 	// Enter StatusVerifying
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return false, err
+	}
 	te.rec.Status = string(StatusVerifying)
 	te.rec.DownloadedBytes = downloaded
 	if te.rec.TotalBytes == 0 {
@@ -1125,18 +1182,31 @@ func (m *Manager) executeAttempt(ctx context.Context, te *taskEntry) (bool, erro
 	m.mu.Unlock()
 	m.emitEvent(events.EventDownloadStatus, verSnap)
 
-	ok, verifyErr := verifyFileIntegrity(tempPath, totalBytes, checksumAlgo, checksumVal)
+	ok, verifyErr := verifyFileIntegrity(ctx, tempPath, totalBytes, checksumAlgo, checksumVal)
 	if !ok {
-		_ = os.Remove(tempPath)
-		return false, verifyErr
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if err := te.discardPartial(); err != nil {
+			return false, err
+		}
+		return resumed, verifyErr
 	}
 
-	return m.commitVerifiedFile(te, tempPath, destPath, downloaded, checksumAlgo)
+	return m.commitVerifiedFile(ctx, te, tempPath, destPath, downloaded, checksumAlgo)
 }
 
-func (m *Manager) commitVerifiedFile(te *taskEntry, tempPath, destPath string, finalSize int64, algo ChecksumAlgo) (bool, error) {
+func (m *Manager) commitVerifiedFile(ctx context.Context, te *taskEntry, tempPath, destPath string, finalSize int64, algo ChecksumAlgo) (bool, error) {
+	// Order cancellation and replacement under the same lock. Once the rename
+	// succeeds, Cancel must observe a completed task and fail.
+	m.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return false, err
+	}
 	// Atomic replacement: existing file is untouched until tempPath is verified & ready.
-	if err := replaceFileAtomic(tempPath, destPath); err != nil {
+	if err := os.Rename(tempPath, destPath); err != nil {
+		m.mu.Unlock()
 		return false, fmt.Errorf("ошибка сохранения итогового файла: %w", err)
 	}
 
@@ -1157,7 +1227,6 @@ func (m *Manager) commitVerifiedFile(te *taskEntry, tempPath, destPath string, f
 		}
 	}
 
-	m.mu.Lock()
 	te.rec.Status = string(StatusCompleted)
 	te.rec.DownloadedBytes = finalSize
 	if te.rec.TotalBytes == 0 {
@@ -1182,33 +1251,10 @@ func (m *Manager) commitVerifiedFile(te *taskEntry, tempPath, destPath string, f
 	return false, nil
 }
 
-func replaceFileAtomic(srcTemp, dst string) error {
-	if err := os.Rename(srcTemp, dst); err == nil {
-		return nil
+func verifyFileIntegrity(ctx context.Context, path string, expectedSize int64, algo ChecksumAlgo, expectedHash string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
-	// On Windows os.Rename fails if dst already exists: safely swap via backup path so dst is never lost if rename fails.
-	backupPath := dst + ".mhbak"
-	_ = os.Remove(backupPath)
-	hadExisting := false
-	if _, err := os.Stat(dst); err == nil {
-		if err := os.Rename(dst, backupPath); err != nil {
-			return err
-		}
-		hadExisting = true
-	}
-	if err := os.Rename(srcTemp, dst); err != nil {
-		if hadExisting {
-			_ = os.Rename(backupPath, dst)
-		}
-		return err
-	}
-	if hadExisting {
-		_ = os.Remove(backupPath)
-	}
-	return nil
-}
-
-func verifyFileIntegrity(path string, expectedSize int64, algo ChecksumAlgo, expectedHash string) (bool, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return false, fmt.Errorf("временный файл недоступен для проверки: %w", err)
@@ -1234,7 +1280,7 @@ func verifyFileIntegrity(path string, expectedSize int64, algo ChecksumAlgo, exp
 	default:
 		return false, fmt.Errorf("неподдерживаемый алгоритм хэширования: %s", algo)
 	}
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := netx.CopyWithLimit(ctx, h, f, info.Size()); err != nil {
 		return false, fmt.Errorf("ошибка вычисления контрольной суммы: %w", err)
 	}
 	actual := strings.ToLower(hex.EncodeToString(h.Sum(nil)))

@@ -262,3 +262,22 @@ func TestCommitModpackImportRollsBackWhenInventoryWriteFails(t *testing.T) {
 		t.Fatalf("first inventory entry escaped the failed transaction: %+v, %v", inventory, err)
 	}
 }
+
+func TestDownloadExpectedSizePersistsSeparately(t *testing.T) {
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "downloads.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rec := domain.DownloadTaskRecord{ID: "size", Name: "test", Category: "generic", URL: "https://example.com", DestPath: "dest", TempPath: "temp", Status: "queued", ExpectedSize: 42, TotalBytes: 99}
+	if err := db.UpsertDownloadTask(rec); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListDownloadTasks()
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	if rows[0].ExpectedSize != 42 || rows[0].TotalBytes != 99 {
+		t.Fatalf("size mismatch: %+v", rows[0])
+	}
+}
