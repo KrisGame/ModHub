@@ -234,3 +234,31 @@ func TestMigrationV12AndModpackBatchStats(t *testing.T) {
 		t.Fatalf("expected (total=2, managed=1), got %+v", st)
 	}
 }
+
+func TestCommitModpackImportRollsBackWhenInventoryWriteFails(t *testing.T) {
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "import.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.writeDB.Exec(`
+		CREATE TRIGGER reject_inventory BEFORE INSERT ON modpack_files
+		WHEN NEW.rel_path = 'mods/rejected.jar'
+		BEGIN
+			SELECT RAISE(ABORT, 'test inventory write failed');
+		END
+	`); err != nil {
+		t.Fatal(err)
+	}
+	rec := domain.ModpackRecord{ID: "mp-import", Name: "Imported pack", Format: "modhub"}
+	files := []domain.ModpackFileRecord{{RelPath: "mods/accepted.jar"}, {RelPath: "mods/rejected.jar"}}
+	if err := db.CommitModpackImport(context.Background(), rec, files); err == nil || !strings.Contains(err.Error(), "test inventory write failed") {
+		t.Fatalf("expected inventory error, got %v", err)
+	}
+	if records, err := db.ListModpacks(); err != nil || len(records) != 0 {
+		t.Fatalf("pack escaped the failed transaction: %+v, %v", records, err)
+	}
+	if inventory, err := db.ListModpackFiles(rec.ID); err != nil || len(inventory) != 0 {
+		t.Fatalf("first inventory entry escaped the failed transaction: %+v, %v", inventory, err)
+	}
+}

@@ -27,11 +27,12 @@ import (
 )
 
 var (
-	ErrModpackNotFound = errors.New("сборка не найдена")
-	ErrPreviewNotFound = errors.New("предварительный просмотр импорта устарел или не найден — повторите анализ")
-	ErrNoUpdateSource  = errors.New("у этой сборки нет подключённого онлайн-источника обновлений (укажите новый файл архива вручную)")
-	reMRModpackURL     = regexp.MustCompile(`(?i)modrinth\.com/modpack/([a-zA-Z0-9._-]+)`)
-	reCFModpackURL     = regexp.MustCompile(`(?i)curseforge\.com/minecraft/modpacks/([a-zA-Z0-9._-]+)`)
+	ErrModpackNotFound  = errors.New("сборка не найдена")
+	ErrPreviewNotFound  = errors.New("предварительный просмотр импорта устарел или не найден — повторите анализ")
+	ErrImportInProgress = errors.New("импорт сборки уже выполняется")
+	ErrNoUpdateSource   = errors.New("у этой сборки нет подключённого онлайн-источника обновлений (укажите новый файл архива вручную)")
+	reMRModpackURL      = regexp.MustCompile(`(?i)modrinth\.com/modpack/([a-zA-Z0-9._-]+)`)
+	reCFModpackURL      = regexp.MustCompile(`(?i)curseforge\.com/minecraft/modpacks/([a-zA-Z0-9._-]+)`)
 )
 
 type CFKeyProvider func() string
@@ -59,21 +60,26 @@ type Manager struct {
 	cfKeyFn    CFKeyProvider
 	packLookup instances.PackLookup
 
-	mu          sync.Mutex
-	applyMu     sync.Mutex
-	limits      ArchiveLimits
-	previews    map[string]cachedPreview
-	updatePlans map[string]cachedUpdatePlan
-	activeProg  *ImportProgress
-	closeOnce   sync.Once
-	wg          sync.WaitGroup
+	mu             sync.Mutex
+	applyMu        sync.Mutex
+	limits         ArchiveLimits
+	previews       map[string]cachedPreview
+	updatePlans    map[string]cachedUpdatePlan
+	importProgress *ImportProgress
+	importRunning  bool
+	importCtx      context.Context
+	cancelImports  context.CancelFunc
+	closeOnce      sync.Once
+	wg             sync.WaitGroup
 }
 
 func NewManager(cacheDir string, httpClient *netx.HTTPClient, dlMgr *downloads.Manager, instMgr *instances.Manager, mlMgr *modloader.Manager, store Store, bus *events.Bus, cfKeyFn CFKeyProvider, packLookup instances.PackLookup) *Manager {
+	importCtx, cancelImports := context.WithCancel(context.Background())
 	m := &Manager{
 		cacheDir: filepath.Clean(cacheDir), httpClient: httpClient, dlMgr: dlMgr, instMgr: instMgr, mlMgr: mlMgr,
 		store: store, bus: bus, cfKeyFn: cfKeyFn, packLookup: packLookup, limits: DefaultArchiveLimits(),
 		previews: make(map[string]cachedPreview), updatePlans: make(map[string]cachedUpdatePlan),
+		importCtx: importCtx, cancelImports: cancelImports,
 	}
 	_ = os.MkdirAll(m.cacheDir, 0o755)
 	return m
@@ -100,17 +106,22 @@ func (m *Manager) RemoveExport(targetPath string) error {
 
 func (m *Manager) Close() {
 	if m != nil {
-		m.closeOnce.Do(func() { m.wg.Wait() })
+		m.closeOnce.Do(func() {
+			m.mu.Lock()
+			m.cancelImports()
+			m.mu.Unlock()
+			m.wg.Wait()
+		})
 	}
 }
 
 func (m *Manager) GetActiveProgress() *ImportProgress {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.activeProg == nil {
+	if m.importProgress == nil {
 		return nil
 	}
-	cp := *m.activeProg
+	cp := *m.importProgress
 	return &cp
 }
 
@@ -425,16 +436,13 @@ func (m *Manager) fetchCurseForgeModpackArchive(ctx context.Context, slugOrID, t
 }
 
 func (m *Manager) ExecuteImportAsync(req ExecuteImportRequest) error {
-	m.mu.Lock()
-	cp, ok := m.previews[req.PreviewID]
-	m.mu.Unlock()
-	if !ok || time.Since(cp.createdAt) > 2*time.Hour {
-		return ErrPreviewNotFound
+	prev, progress, err := m.beginImport(req)
+	if err != nil {
+		return err
 	}
-	m.wg.Add(1)
 	go func() {
-		defer m.wg.Done()
-		_, _ = m.ExecuteImportSync(context.Background(), req)
+		// executeImport reports terminal failures to progress subscribers.
+		_, _ = m.executeImport(m.importCtx, req, prev, progress)
 	}()
 	return nil
 }
@@ -443,15 +451,52 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	m.mu.Lock()
-	cp, ok := m.previews[req.PreviewID]
-	m.mu.Unlock()
-	if !ok || time.Since(cp.createdAt) > 2*time.Hour {
-		return ImportResult{}, ErrPreviewNotFound
+	if err := ctx.Err(); err != nil {
+		return ImportResult{}, err
 	}
-	prev := cp.preview
-	profName := fallbackStr(req.ProfileName, prev.Name)
-	modpackID := genID("mp")
+	prev, progress, err := m.beginImport(req)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(m.importCtx, cancel)
+	defer stop()
+	return m.executeImport(ctx, req, prev, progress)
+}
+
+func (m *Manager) beginImport(req ExecuteImportRequest) (ImportPreview, ImportProgress, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.importCtx.Err(); err != nil {
+		return ImportPreview{}, ImportProgress{}, err
+	}
+	if m.importRunning {
+		return ImportPreview{}, ImportProgress{}, ErrImportInProgress
+	}
+	cp, ok := m.previews[req.PreviewID]
+	if !ok || time.Since(cp.createdAt) > 2*time.Hour {
+		return ImportPreview{}, ImportProgress{}, ErrPreviewNotFound
+	}
+	progress := ImportProgress{
+		ModpackID: genID("mp"), InstanceID: strings.TrimSpace(req.TargetInstanceID),
+		Name: fallbackStr(req.ProfileName, cp.preview.Name), Stage: "starting",
+		Message: "Подготовка импорта…", TotalFiles: len(cp.preview.Files), Progress: -1, UpdatedAt: time.Now().Unix(),
+	}
+	m.importProgress = &progress
+	m.importRunning = true
+	m.wg.Add(1)
+	return cp.preview, progress, nil
+}
+
+func (m *Manager) executeImport(ctx context.Context, req ExecuteImportRequest, prev ImportPreview, progress ImportProgress) (_ ImportResult, importErr error) {
+	defer func() {
+		m.mu.Lock()
+		m.importRunning = false
+		m.mu.Unlock()
+		m.wg.Done()
+	}()
+	profName, modpackID := progress.Name, progress.ModpackID
 	groupID := "modpack:" + modpackID
 	conflictPolicy := req.ConflictPolicy
 	if conflictPolicy == "" {
@@ -460,12 +505,9 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 
 	emit := func(stage, msg string, done, total int, pct float64, errStr, instID string) {
 		p := ImportProgress{ModpackID: modpackID, InstanceID: instID, Name: profName, Stage: stage, Message: msg, CompletedFiles: done, TotalFiles: total, Progress: pct, Error: errStr, UpdatedAt: time.Now().Unix()}
+		progress = p
 		m.mu.Lock()
-		if stage == "completed" || stage == "partial" || stage == "error" {
-			m.activeProg = nil
-		} else {
-			m.activeProg = &p
-		}
+		m.importProgress = &p
 		m.mu.Unlock()
 		if m.bus != nil {
 			switch stage {
@@ -479,16 +521,28 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 		}
 	}
 
-	if len(prev.UnavailableFiles) > 0 && !req.SkipUnavailable {
-		err := fmt.Errorf("сборка содержит недоступные файлы (%d шт.); подтвердите импорт с пропуском недоступных или проверьте настройки API", len(prev.UnavailableFiles))
-		emit("error", err.Error(), 0, 0, -1, err.Error(), strings.TrimSpace(req.TargetInstanceID))
+	defer func() {
+		if importErr == nil {
+			return
+		}
+		if m.dlMgr != nil {
+			m.dlMgr.CancelGroup(groupID)
+		}
+		emit("error", importErr.Error(), progress.CompletedFiles, progress.TotalFiles, progress.Progress, importErr.Error(), progress.InstanceID)
+	}()
+	if err := ctx.Err(); err != nil {
 		return ImportResult{}, err
+	}
+	if len(prev.UnavailableFiles) > 0 && !req.SkipUnavailable {
+		return ImportResult{}, fmt.Errorf("сборка содержит недоступные файлы (%d шт.); подтвердите импорт с пропуском недоступных или проверьте настройки API", len(prev.UnavailableFiles))
+	}
+	if m.store == nil {
+		return ImportResult{}, errors.New("хранилище сборок недоступно")
 	}
 
 	if strings.TrimSpace(req.TargetInstanceID) != "" {
 		emit("validating_target", "Проверка целевого профиля...", 0, len(prev.Files), -1, "", req.TargetInstanceID)
 	}
-	emit("creating_profile", "Создание изолированного игрового профиля...", 0, len(prev.Files), -1, "", "")
 	var inst instances.Instance
 	var err error
 	installMinecraft := req.InstallMinecraft && strings.TrimSpace(req.TargetInstanceID) == ""
@@ -498,6 +552,7 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 			err = instances.ErrInstanceBusy
 		}
 	} else {
+		emit("creating_profile", "Создание изолированного игрового профиля...", 0, len(prev.Files), -1, "", "")
 		createReq := instances.CreateInstanceRequest{
 			Name: profName, Description: fallbackStr(req.Description, prev.Description), Icon: req.Icon,
 			MCVersion: prev.MCVersion, InstanceType: instances.InstanceType(fallbackStr(prev.Loader, "vanilla")),
@@ -516,9 +571,9 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 		inst, err = m.instMgr.Create(createReq)
 	}
 	if err != nil {
-		emit("error", "Не удалось создать профиль: "+err.Error(), 0, 0, -1, err.Error(), strings.TrimSpace(req.TargetInstanceID))
-		return ImportResult{}, err
+		return ImportResult{}, fmt.Errorf("не удалось подготовить профиль: %w", err)
 	}
+	progress.InstanceID = inst.ID
 
 	var warnings []string
 	if installMinecraft && prev.MCVersion != "" && m.mlMgr != nil {
@@ -526,6 +581,9 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 		if _, merr := m.mlMgr.InstallForInstanceSync(ctx, modloader.InstallProfileVersionRequest{
 			InstanceID: inst.ID, MCVersion: prev.MCVersion, Loader: modloader.LoaderType(fallbackStr(prev.Loader, "vanilla")), LoaderVersion: prev.LoaderVersion,
 		}); merr != nil {
+			if err := ctx.Err(); err != nil {
+				return ImportResult{}, err
+			}
 			warnings = append(warnings, "Не удалось автоматически установить Minecraft/загрузчик (вы можете установить во вкладке «Версия и загрузчик»): "+merr.Error())
 		}
 	}
@@ -572,6 +630,9 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 			}
 			jobs := make([]qJob, 0, end-start)
 			for _, f := range toDownload[start:end] {
+				if err := ctx.Err(); err != nil {
+					return ImportResult{}, err
+				}
 				destPath, derr := ResolveSafeDestPath(inst.GameDir, f.RelPath)
 				if derr != nil {
 					failedFiles = append(failedFiles, fmt.Sprintf("%s: %v", f.RelPath, derr))
@@ -581,7 +642,11 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 					doneOps++
 					continue
 				}
-				_ = backupIfNeeded(destPath, conflictPolicy)
+				if err := backupIfNeeded(ctx, destPath, conflictPolicy); err != nil {
+					doneOps++
+					failedFiles = append(failedFiles, fmt.Sprintf("%s: не удалось создать резервную копию: %v", f.RelPath, err))
+					continue
+				}
 				algo, chkVal := downloads.ChecksumNone, ""
 				if f.SHA256 != "" {
 					algo, chkVal = downloads.ChecksumSHA256, f.SHA256
@@ -600,6 +665,9 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 			}
 			for _, jb := range jobs {
 				fin, werr := m.dlMgr.Wait(ctx, jb.taskID)
+				if err := ctx.Err(); err != nil {
+					return ImportResult{}, err
+				}
 				doneOps++
 				emit("downloading", fmt.Sprintf("Загружено %d из %d: %s", doneOps, totalOps, jb.plan.Filename), doneOps, totalOps, float64(doneOps)*100/float64(max(totalOps, 1)), "", inst.ID)
 				if werr != nil || fin.Status != downloads.StatusCompleted {
@@ -635,11 +703,15 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 		if zr, zerr := zip.OpenReader(prev.ResolvedArchivePath); zerr != nil {
 			failedFiles = append(failedFiles, "не удалось повторно открыть архив для извлечения overrides: "+zerr.Error())
 		} else {
+			defer zr.Close()
 			entryMap := map[string]*zip.File{}
 			for _, zf := range zr.File {
 				entryMap[zf.Name] = zf
 			}
 			for _, f := range toExtract {
+				if err := ctx.Err(); err != nil {
+					return ImportResult{}, err
+				}
 				doneOps++
 				emit("applying_overrides", fmt.Sprintf("Применение файлов %d из %d: %s", doneOps, totalOps, f.Filename), doneOps, totalOps, float64(doneOps)*100/float64(max(totalOps, 1)), "", inst.ID)
 				zf, exists := entryMap[f.ArchiveEntry]
@@ -655,8 +727,11 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 				if !shouldWriteTarget(destPath, f.SHA1, f.SHA256, conflictPolicy) {
 					continue
 				}
-				_ = backupIfNeeded(destPath, conflictPolicy)
-				if err := extractZipFileBounded(zf, destPath, DefaultMaxSingleEntryBytes); err != nil {
+				if err := backupIfNeeded(ctx, destPath, conflictPolicy); err != nil {
+					failedFiles = append(failedFiles, fmt.Sprintf("%s: не удалось создать резервную копию: %v", f.RelPath, err))
+					continue
+				}
+				if err := extractZipFileBounded(ctx, zf, destPath, DefaultMaxSingleEntryBytes); err != nil {
 					failedFiles = append(failedFiles, fmt.Sprintf("%s: %v", f.RelPath, err))
 					continue
 				}
@@ -669,7 +744,6 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 					Managed: true, Optional: f.Optional, Enabled: true, UpdatedAt: now,
 				})
 			}
-			_ = zr.Close()
 		}
 	}
 
@@ -690,9 +764,11 @@ func (m *Manager) ExecuteImportSync(ctx context.Context, req ExecuteImportReques
 		MCVersion: prev.MCVersion, Loader: prev.Loader, LoaderVersion: prev.LoaderVersion, InstanceID: inst.ID,
 		ManifestHash: prev.ManifestHash, Status: status, LastError: lastErr, CreatedAt: now, UpdatedAt: now, InstalledAt: now,
 	}
-	if m.store != nil {
-		_ = m.store.UpsertModpack(mpRec)
-		_ = m.store.ReplaceModpackFiles(modpackID, fileRecs)
+	if err := ctx.Err(); err != nil {
+		return ImportResult{}, err
+	}
+	if err := m.store.CommitModpackImport(ctx, mpRec, fileRecs); err != nil {
+		return ImportResult{}, fmt.Errorf("не удалось сохранить сведения об импортированной сборке: %w", err)
 	}
 	if m.instMgr != nil {
 		_, _ = m.instMgr.Verify(inst.ID)
@@ -885,28 +961,54 @@ func shouldWriteTarget(destPath, wantSHA1, wantSHA256 string, policy ConflictRes
 	return policy != ConflictKeepExisting
 }
 
-func backupIfNeeded(destPath string, policy ConflictResolution) error {
+func backupIfNeeded(ctx context.Context, destPath string, policy ConflictResolution) error {
 	if policy != ConflictBackupAndOverwrite {
 		return nil
 	}
-	if fi, err := os.Stat(destPath); err != nil || fi.IsDir() {
+	fi, err := os.Stat(destPath)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("целевой путь не является обычным файлом: %s", destPath)
 	}
 	in, err := os.Open(destPath)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.Create(destPath + ".bak." + time.Now().Format("20060102_150405"))
+	out, err := os.CreateTemp(filepath.Dir(destPath), filepath.Base(destPath)+".bak."+time.Now().Format("20060102_150405")+".*")
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, in)
-	_ = out.Close()
-	return err
+	_, copyErr := io.Copy(out, importReader{ctx: ctx, reader: in})
+	if copyErr == nil {
+		copyErr = out.Sync()
+	}
+	closeErr := out.Close()
+	if err := errors.Join(copyErr, closeErr); err != nil {
+		_ = os.Remove(out.Name())
+		return err
+	}
+	return nil
 }
 
-func extractZipFileBounded(zf *zip.File, destPath string, maxBytes int64) error {
+type importReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r importReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
+}
+
+func extractZipFileBounded(ctx context.Context, zf *zip.File, destPath string, maxBytes int64) error {
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 		return err
 	}
@@ -920,20 +1022,21 @@ func extractZipFileBounded(zf *zip.File, destPath string, maxBytes int64) error 
 		return err
 	}
 	tmpPath := tmp.Name()
-	n, err := io.Copy(tmp, io.LimitReader(rc, maxBytes+1))
+	defer os.Remove(tmpPath)
+	n, err := io.Copy(tmp, io.LimitReader(importReader{ctx: ctx, reader: rc}, maxBytes+1))
 	if err != nil || n > maxBytes {
 		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
 		if n > maxBytes {
 			return ErrArchiveTooLarge
 		}
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
 		return err
 	}
-	_ = os.Remove(destPath)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return os.Rename(tmpPath, destPath)
 }
 

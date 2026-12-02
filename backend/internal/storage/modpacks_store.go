@@ -1,7 +1,9 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
+
 	"modhub/internal/domain"
 )
 
@@ -14,7 +16,13 @@ func (d *Database) UpsertModpack(rec domain.ModpackRecord) error {
 	if d.closed.Load() {
 		return nil
 	}
-	_, err := d.writeDB.Exec(`
+	return upsertModpack(context.Background(), d.writeDB, rec)
+}
+
+func upsertModpack(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, rec domain.ModpackRecord) error {
+	_, err := db.ExecContext(ctx, `
 		INSERT INTO modpacks (
 			id, name, author, description, version, format, source_type, source_ref,
 			source_project_id, source_version_id, mc_version, loader, loader_version,
@@ -35,6 +43,30 @@ func (d *Database) UpsertModpack(rec domain.ModpackRecord) error {
 		rec.InstanceID, rec.ManifestHash, rec.Status, rec.LastError, rec.CreatedAt, rec.UpdatedAt, rec.InstalledAt,
 	)
 	return err
+}
+
+// CommitModpackImport saves the imported pack and its inventory in one transaction.
+func (d *Database) CommitModpackImport(ctx context.Context, rec domain.ModpackRecord, files []domain.ModpackFileRecord) error {
+	if d == nil {
+		return sql.ErrConnDone
+	}
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	if d.closed.Load() {
+		return sql.ErrConnDone
+	}
+	tx, err := d.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := upsertModpack(ctx, tx, rec); err != nil {
+		return err
+	}
+	if err := replaceModpackFilesTx(ctx, tx, rec.ID, files); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (d *Database) ListModpacks() ([]domain.ModpackRecord, error) {
@@ -100,19 +132,19 @@ func (d *Database) ReplaceModpackFiles(modpackID string, files []domain.ModpackF
 	if err != nil {
 		return err
 	}
-	if err := replaceModpackFilesTx(tx, modpackID, files); err != nil {
+	if err := replaceModpackFilesTx(context.Background(), tx, modpackID, files); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
 	return tx.Commit()
 }
 
-func replaceModpackFilesTx(tx *sql.Tx, modpackID string, files []domain.ModpackFileRecord) error {
-	if _, err := tx.Exec(`DELETE FROM modpack_files WHERE modpack_id = ?`, modpackID); err != nil {
+func replaceModpackFilesTx(ctx context.Context, tx *sql.Tx, modpackID string, files []domain.ModpackFileRecord) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM modpack_files WHERE modpack_id = ?`, modpackID); err != nil {
 		return err
 	}
 	if len(files) > 0 {
-		stmt, err := tx.Prepare(`
+		stmt, err := tx.PrepareContext(ctx, `
 			INSERT OR REPLACE INTO modpack_files (
 				modpack_id, instance_id, rel_path, category, source_platform,
 				source_project_id, source_file_id, sha1, sha256, sha512,
@@ -134,7 +166,7 @@ func replaceModpackFilesTx(tx *sql.Tx, modpackID string, files []domain.ModpackF
 			if f.Enabled {
 				en = 1
 			}
-			if _, err := stmt.Exec(
+			if _, err := stmt.ExecContext(ctx,
 				modpackID, f.InstanceID, f.RelPath, f.Category, f.SourcePlatform,
 				f.SourceProjectID, f.SourceFileID, f.SHA1, f.SHA256, f.SHA512,
 				f.Size, mng, opt, en, f.DownloadURL, f.UpdatedAt,
@@ -172,7 +204,7 @@ func (d *Database) CommitModpackUpdate(expected, rec domain.ModpackRecord, files
 	if n != 1 {
 		return sql.ErrNoRows
 	}
-	if err := replaceModpackFilesTx(tx, rec.ID, files); err != nil {
+	if err := replaceModpackFilesTx(context.Background(), tx, rec.ID, files); err != nil {
 		return err
 	}
 	_, err = tx.Exec(`INSERT INTO modpack_updates (id, modpack_id, from_version, to_version, added_count, updated_count, removed_count, preserved_count, status, summary, applied_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, update.ID, update.ModpackID, update.FromVersion, update.ToVersion, update.AddedCount, update.UpdatedCount, update.RemovedCount, update.PreservedCount, update.Status, update.Summary, update.AppliedAt)

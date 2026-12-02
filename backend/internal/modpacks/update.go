@@ -173,7 +173,7 @@ func (m *Manager) applyUpdateSafe(ctx context.Context, req ApplyUpdateRequest) (
 				if zf == nil {
 					return ModpackView{}, fmt.Errorf("архив не содержит %s", nf.RelPath)
 				}
-				if e := extractZipFileBounded(zf, staged, DefaultMaxSingleEntryBytes); e != nil {
+				if e := extractZipFileBounded(ctx, zf, staged, DefaultMaxSingleEntryBytes); e != nil {
 					return ModpackView{}, e
 				}
 			}

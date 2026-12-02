@@ -1,6 +1,10 @@
 package modpacks
 
-import "modhub/internal/domain"
+import (
+	"context"
+
+	"modhub/internal/domain"
+)
 
 type ModpackFormat string
 
@@ -342,10 +346,9 @@ type ModpackView struct {
 }
 
 type Store interface {
-	UpsertModpack(rec domain.ModpackRecord) error
+	CommitModpackImport(ctx context.Context, rec domain.ModpackRecord, files []domain.ModpackFileRecord) error
 	ListModpacks() ([]domain.ModpackRecord, error)
 	DeleteModpack(id string) error
-	ReplaceModpackFiles(modpackID string, files []domain.ModpackFileRecord) error
 	ListModpackFiles(modpackID string) ([]domain.ModpackFileRecord, error)
 	InsertModpackUpdate(rec domain.ModpackUpdateRecord) error
 	ListModpackUpdates(modpackID string) ([]domain.ModpackUpdateRecord, error)

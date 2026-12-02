@@ -7,6 +7,8 @@
 
 ## Latest work
 
+- Modpack import now preserves targets on backup failure, commits pack metadata and inventory atomically, cancels imports on shutdown, and retains terminal progress for desktop/web; already written files remain after cancellation or database errors.
+
 - The `clarify-task` skill prepares a faithful working brief for ambiguous or multi-part requests and handoffs; straightforward requests proceed directly.
 
 - The context pack resolves both modpack dialogs. Use `--symbol <name>` for declaration and test locations. For `BuildLaunchSpec`, the symbol pack was 285 bytes versus 2,169 for the launcher outline capped at 2,200 bytes.

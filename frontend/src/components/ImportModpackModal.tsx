@@ -1,9 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { api } from "../api";
 import { CloseIcon } from "../icons";
 import { desktopBridge } from "../services/bridge";
 import { useModalFocus } from "../hooks/useModalFocus";
-import type { ImportPreview } from "../types";
+import type { ImportPreview, ModpackImportProgress } from "../types";
 import { formatBytes } from "../utils";
 
 interface ImportModpackModalProps {
@@ -12,6 +12,9 @@ interface ImportModpackModalProps {
   onSuccess: (profileName: string) => void;
   onToast: (text: string, kind?: "info" | "ok" | "err") => void;
 }
+
+// Survives profile-page unmounts while avoiding duplicate notices in this session.
+let lastNotifiedImport = "";
 
 export const ImportModpackModal: React.FC<ImportModpackModalProps> = ({
   open,
@@ -25,9 +28,75 @@ export const ImportModpackModal: React.FC<ImportModpackModalProps> = ({
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [customName, setCustomName] = useState("");
   const [importing, setImporting] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const busy = importing || loadingPreview;
-  const dialogRef = useModalFocus(open, onClose, busy);
+  const [progress, setProgress] = useState<ModpackImportProgress | null>(null);
+  const busy = importing || submitting || loadingPreview;
+  const dialogRef = useModalFocus(open, onClose, loadingPreview);
+
+  useEffect(() => {
+    let active = true;
+    void api.getActiveModpackProgress().then((current) => {
+      if (!active || !current) return;
+      if (!["completed", "partial", "error"].includes(current.stage)) {
+        setProgress(current);
+        setImporting(true);
+      } else if (current.modpack_id && current.modpack_id !== lastNotifiedImport) {
+        lastNotifiedImport = current.modpack_id;
+        if (current.stage === "completed") {
+          onToast(`Сборка «${current.name}» импортирована.`, "ok");
+        } else {
+          const message = current.error || current.message || "Импорт завершён с ошибкой";
+          setError(message);
+          onToast(message, "err");
+        }
+        onSuccess(current.name);
+      }
+    }).catch(() => { /* An initial snapshot is optional; the next import reports connection errors. */ });
+    return () => { active = false; };
+    // Reconcile once when the profile page is mounted, including after navigation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!importing) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const current = await api.getActiveModpackProgress();
+        if (!active) return;
+        if (current) {
+          setProgress(current);
+          if (["completed", "partial", "error"].includes(current.stage)) {
+            if (current.modpack_id) lastNotifiedImport = current.modpack_id;
+            setImporting(false);
+            if (current.stage === "error") {
+              const message = current.error || current.message || "Не удалось импортировать сборку";
+              setError(message);
+              onToast(message, "err");
+            } else if (current.stage === "partial") {
+              const message = current.error || current.message || "Импорт завершён не полностью";
+              setError(message);
+              onToast(message, "err");
+              onSuccess(current.name);
+            } else {
+              onToast(`Сборка «${current.name}» импортирована.`, "ok");
+              onSuccess(current.name);
+              onClose();
+            }
+            return;
+          }
+        }
+      } catch {
+        if (!active) return;
+        setError("Не удалось получить состояние импорта. Повторяем попытку…");
+      }
+      if (active) timer = setTimeout(poll, 1000);
+    };
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [importing, onClose, onSuccess, onToast]);
 
   if (!open) return null;
 
@@ -84,8 +153,10 @@ export const ImportModpackModal: React.FC<ImportModpackModalProps> = ({
   };
 
   const handleExecute = async () => {
-    if (!preview) return;
-    setImporting(true);
+    if (!preview || busy) return;
+    setError("");
+    setProgress(null);
+    setSubmitting(true);
     try {
       await api.executeModpackImport({
         preview_id: preview.preview_id,
@@ -93,13 +164,14 @@ export const ImportModpackModal: React.FC<ImportModpackModalProps> = ({
         install_minecraft: true,
         skip_unavailable: true,
       });
+      setImporting(true);
       onToast(`Импорт сборки «${customName.trim() || preview.name}» запущен.`, "info");
-      onSuccess(customName.trim() || preview.name);
-      onClose();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : String(err), "err");
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      onToast(message, "err");
     } finally {
-      setImporting(false);
+      setSubmitting(false);
     }
   };
 
@@ -117,7 +189,7 @@ export const ImportModpackModal: React.FC<ImportModpackModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop overlay-animated is-open" onClick={() => { if (!busy) onClose(); }}>
+    <div className="modal-backdrop overlay-animated is-open" onClick={() => { if (!loadingPreview) onClose(); }}>
       <div ref={dialogRef} role="dialog" aria-modal="true" className="modal-window modal-md" onClick={(e) => e.stopPropagation()} aria-labelledby="modpack-import-title" tabIndex={-1}>
         <div className="modal-header">
           <div>
@@ -126,7 +198,7 @@ export const ImportModpackModal: React.FC<ImportModpackModalProps> = ({
               Поддерживаются официальные сборки <strong>Modrinth (.mrpack)</strong>, <strong>CurseForge (.zip)</strong> и <strong>ModHub (.modhub)</strong>.
             </p>
           </div>
-          <button type="button" className="icon-close" aria-label="Закрыть" disabled={busy} onClick={onClose}>
+          <button type="button" className="icon-close" aria-label="Закрыть" disabled={loadingPreview} onClick={onClose}>
             <CloseIcon size={15} />
           </button>
         </div>
@@ -186,9 +258,11 @@ export const ImportModpackModal: React.FC<ImportModpackModalProps> = ({
 
           {error && (
             <div className="mh-dl-error-note" role="alert">
-              <strong>Ошибка манифеста:</strong> {error}
+              <strong>Ошибка:</strong> {error}
             </div>
           )}
+
+          {importing && <div role="status" className="mh-info-callout">{progress?.message || "Импорт запущен…"}</div>}
 
           {preview && (
             <div style={{ background: "rgba(255,255,255,0.03)", padding: "16px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.08)", display: "flex", flexDirection: "column", gap: "12px" }}>
@@ -269,13 +343,13 @@ export const ImportModpackModal: React.FC<ImportModpackModalProps> = ({
 
           {/* Footer actions */}
           <div className="mh-modal-actions-end" style={{ marginTop: "12px" }}>
-            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={onClose}>
-              Отмена
+            <button type="button" className="btn btn-ghost btn-sm" disabled={loadingPreview} onClick={onClose}>
+              {importing ? "Скрыть" : "Отмена"}
             </button>
             <button
               type="button"
               className={`btn btn-primary btn-sm${importing ? " is-loading" : ""}`}
-              disabled={!preview || importing}
+              disabled={!preview || busy}
               onClick={handleExecute}
             >
               {importing ? "Импорт и создание профиля…" : "Создать профиль из сборки"}
