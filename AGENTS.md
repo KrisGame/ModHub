@@ -7,6 +7,7 @@ ModHub is a hybrid desktop and web Minecraft launcher. The backend uses Go 1.22,
 - New ModHub sessions use GPT-6.1 Terra as the default coordinator for every task.
 - Keep quick questions, bounded investigation, and small low-risk edits on Terra. For cross-module work, API or storage contract changes, migrations, security-sensitive changes, concurrency/lifecycle work, broad refactors, or unclear high-impact regressions, follow `$modhub-task` and delegate core analysis or implementation to the GPT-6.2 Sol `developer` role. Terra remains responsible for scoping, integration, verification, and Git operations.
 - If scope is unclear, start with a small Terra-led inspection and escalate to Sol when the change crosses module boundaries or raises material risk. Do not delegate routine work just to involve both models.
+- For ambiguous, informal, or multi-part requests, use `$clarify-task` to form a faithful working brief before implementation or delegation. Handle straightforward requests directly.
 - For analysis and plans, use read-only inspection. For changes, the current agent owns verification and Git operations.
 
 ## Token & Context Discipline

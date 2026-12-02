@@ -7,6 +7,8 @@
 
 ## Latest work
 
+- The `clarify-task` skill prepares a faithful working brief for ambiguous or multi-part requests and handoffs; straightforward requests proceed directly.
+
 - The context pack resolves both modpack dialogs. Use `--symbol <name>` for declaration and test locations. For `BuildLaunchSpec`, the symbol pack was 285 bytes versus 2,169 for the launcher outline capped at 2,200 bytes.
 - Codex uses the root and module `AGENTS.md` rules, `$modhub-task`, and four role definitions in `.codex/agents/`. `smart-check --quiet` validates the project workflow and role definitions in CI.
 - New Codex sessions in ModHub default to GPT-6.1 Terra as coordinator. Quick and low-risk work stays on Terra; substantive or high-risk analysis/implementation is delegated to the GPT-6.2 Sol `developer` role. Terra owns integration, verification, and Git operations.
