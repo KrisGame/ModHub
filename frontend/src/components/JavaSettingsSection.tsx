@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { useWebPolling } from "../hooks/useWebPolling";
 import { desktopBridge, subscribeBackendEvents } from "../services/bridge";
 import type { AvailableJavaRuntime, JavaRuntimeInfo, JavaStateSnapshot } from "../types";
 
@@ -31,35 +32,47 @@ export const JavaSettingsSection: React.FC<JavaSettingsSectionProps> = ({
   const [removingId, setRemovingId] = useState("");
   const [customPath, setCustomPath] = useState("");
   const [addingCustom, setAddingCustom] = useState(false);
+  const snapshotRevision = useRef(0);
 
-  const loadSnapshot = useCallback(async (refreshRemote: boolean) => {
+  const loadSnapshot = useCallback(async (refreshRemote: boolean, background = false) => {
+    const revision = ++snapshotRevision.current;
     try {
       const data = await api.getJavaRuntimes(refreshRemote);
-      setSnap(data);
+      if (revision === snapshotRevision.current) setSnap(data);
     } catch (err) {
-      onToast(`Ошибка загрузки списка Java: ${(err as Error).message}`, "err");
+      if (!background && revision === snapshotRevision.current) {
+        onToast(`Ошибка загрузки списка Java: ${(err as Error).message}`, "err");
+      }
     } finally {
-      setLoading(false);
+      if (revision === snapshotRevision.current) setLoading(false);
     }
   }, [onToast]);
 
   useEffect(() => {
     void loadSnapshot(true);
+    return () => { snapshotRevision.current++; };
   }, [loadSnapshot]);
 
   useEffect(() => {
     return subscribeBackendEvents((ev) => {
       if (ev.name === "java.updated" && ev.payload && typeof ev.payload === "object") {
+        snapshotRevision.current++;
         setSnap(ev.payload as JavaStateSnapshot);
+        setLoading(false);
       }
     });
   }, []);
+
+  const installingComps = snap?.installing_components || [];
+  useWebPolling(() => loadSnapshot(false, true), installingComps.length ? 1000 : 4000, !loading && !scanning);
 
   const handleScan = async () => {
     setScanning(true);
     try {
       const data = await api.scanJavaRuntimes();
+      snapshotRevision.current++;
       setSnap(data);
+      setLoading(false);
       onToast(`Найдено установок Java: ${(data.runtimes || []).length}`, "ok");
     } catch (err) {
       onToast(`Ошибка поиска Java: ${(err as Error).message}`, "err");
@@ -157,7 +170,6 @@ export const JavaSettingsSection: React.FC<JavaSettingsSectionProps> = ({
 
   const runtimes = snap?.runtimes || [];
   const available = snap?.available || [];
-  const installingComps = snap?.installing_components || [];
 
   return (
     <section className="mh-panel mh-java-section" aria-label="Управление Java Runtime">

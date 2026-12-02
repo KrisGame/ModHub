@@ -511,6 +511,7 @@ export interface InstanceLaunchSettings {
 export interface InstalledModRef {
   filename: string;
   size: number;
+  modified_at_ms?: number;
   enabled: boolean;
   recognized?: boolean;
   name?: string;

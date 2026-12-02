@@ -1278,14 +1278,16 @@ func scanInstalledModFiles(modsDir string) []InstalledModRef {
 		} else if !strings.HasSuffix(low, ".jar.disabled") {
 			continue
 		}
-		var sz int64
+		var sz, modifiedAtMS int64
 		if fi, err := ent.Info(); err == nil {
 			sz = fi.Size()
+			modifiedAtMS = fi.ModTime().UnixMilli()
 		}
 		out = append(out, InstalledModRef{
-			Filename: ent.Name(),
-			Size:     sz,
-			Enabled:  enabled,
+			Filename:     ent.Name(),
+			Size:         sz,
+			ModifiedAtMS: modifiedAtMS,
+			Enabled:      enabled,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

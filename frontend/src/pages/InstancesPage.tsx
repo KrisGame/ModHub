@@ -12,6 +12,7 @@ import { ImportModpackModal } from "../components/ImportModpackModal";
 import { ExportModpackModal } from "../components/ExportModpackModal";
 import { JavaSettingsSection } from "../components/JavaSettingsSection";
 import { isSessionActive } from "../hooks/useLauncher";
+import { useWebPolling } from "../hooks/useWebPolling";
 import { desktopBridge, subscribeBackendEvents } from "../services/bridge";
 import type { BackendEventMessage } from "../services/bridge";
 import type {
@@ -44,6 +45,19 @@ import { cachedIconUrl, formatBytes, formatDate, formatLoaderName } from "../uti
 
 type DetailTab = "mods" | "resourcepacks" | "shaders" | "worlds" | "versions" | "settings" | "console";
 type SortBy = "updated" | "name" | "created" | "mc_version";
+
+function sameModFiles(current: InstalledModRef[], incoming: InstalledModRef[]) {
+  return current.length === incoming.length && current.every((mod, index) => {
+    const next = incoming[index];
+    return mod.filename === next.filename && mod.size === next.size &&
+      mod.enabled === next.enabled && mod.modified_at_ms === next.modified_at_ms;
+  });
+}
+
+function isInstanceDownload(groupID: string, operation: string, instanceID: string) {
+  const prefix = `${operation}:${instanceID}`;
+  return groupID === prefix || groupID.startsWith(`${prefix}:`);
+}
 
 interface InstancesPageProps {
   instances: GameInstance[];
@@ -192,9 +206,12 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   // Синхронизированный ref активного инстанса для отсечения stale-ответов
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
+  const detailTabRef = useRef(detailTab);
+  detailTabRef.current = detailTab;
 
   // Монотонный счетчик очереди запросов для предотвращения асинхронных гонок профилей
   const modsQuerySeqRef = useRef(0);
+  const modFilesRef = useRef<{ id: string; files: InstalledModRef[] } | null>(null);
   const rpQuerySeqRef = useRef(0);
   const shadersQuerySeqRef = useRef(0);
   const worldsQuerySeqRef = useRef(0);
@@ -207,6 +224,9 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   const [modUpdates, setModUpdates] = useState<Record<string, ModUpdateInfo>>({});
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [busyUpdatingMods, setBusyUpdatingMods] = useState<Set<string>>(() => new Set());
+  const [batchUpdatingMods, setBatchUpdatingMods] = useState(false);
+  const batchUpdatingModsRef = useRef(false);
+  const modUpdateRequests = useRef(new Set<string>());
   const [selectedMods, setSelectedMods] = useState<Set<string>>(() => new Set());
   const [openedMod, setOpenedMod] = useState<InstalledModRef | null>(null);
   const [confirmDeleteMod, setConfirmDeleteMod] = useState<string | null>(null);
@@ -312,29 +332,48 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
     setWorldsSearch("");
   }, [selectedId]);
 
+  const updateModFiles = (instanceId: string, result: InstalledModRef[]) => {
+    const files = Array.isArray(result) ? result : [];
+    modFilesRef.current = { id: instanceId, files };
+    setMods(files);
+  };
+
   // Защищенная загрузка модов с отсечением устаревших асинхронных ответов
-  const refreshMods = async (instanceId: string) => {
-    if (!instanceId) return;
+  const refreshMods = async (instanceId: string, background = false) => {
+    if (!instanceId) return false;
+    const previous = modFilesRef.current;
     const seq = ++modsQuerySeqRef.current;
-    setModsLoading(true);
+    if (!background) setModsLoading(true);
     try {
       const res = await api.listInstanceMods(instanceId);
-      if (!isMountedRef.current || modsQuerySeqRef.current !== seq || selectedIdRef.current !== instanceId) {
-        return;
+      if (!isMountedRef.current || modsQuerySeqRef.current !== seq || modFilesRef.current !== previous || selectedIdRef.current !== instanceId || detailTabRef.current !== "mods") {
+        return false;
       }
-      setMods(Array.isArray(res) ? res : []);
+      updateModFiles(instanceId, res);
+      return true;
     } catch (err) {
-      if (!isMountedRef.current || modsQuerySeqRef.current !== seq || selectedIdRef.current !== instanceId) {
-        return;
+      if (!background && isMountedRef.current && modsQuerySeqRef.current === seq && modFilesRef.current === previous && selectedIdRef.current === instanceId && detailTabRef.current === "mods") {
+        modFilesRef.current = null;
+        setMods([]);
+        onToast(err instanceof Error ? err.message : String(err), "err");
       }
-      setMods([]);
-      onToast(err instanceof Error ? err.message : String(err), "err");
+      return false;
     } finally {
-      if (isMountedRef.current && modsQuerySeqRef.current === seq) {
+      if (!background && isMountedRef.current && modsQuerySeqRef.current === seq) {
         setModsLoading(false);
       }
     }
   };
+
+  useWebPolling(async () => {
+    if (!selectedId) return;
+    const previous = modFilesRef.current;
+    const seq = modsQuerySeqRef.current;
+    const snapshot = await api.getInstance(selectedId);
+    if (!isMountedRef.current || selectedIdRef.current !== selectedId || detailTabRef.current !== "mods" || seq !== modsQuerySeqRef.current || modFilesRef.current !== previous) return;
+    if (previous?.id === selectedId && sameModFiles(previous.files, snapshot.installed_mods || [])) return;
+    if (await refreshMods(selectedId, true)) await onRefresh();
+  }, 2000, Boolean(selected?.id) && detailTab === "mods" && !modsLoading && busyMods.size === 0);
 
   // Защищенная загрузка ресурспаков
   const refreshResourcePacks = async (instanceId: string) => {
@@ -416,7 +455,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
       void refreshMods(targetId);
       return subscribeBackendEvents((ev: BackendEventMessage) => {
         if (!isMountedRef.current || selectedIdRef.current !== targetId) return;
-        if (ev.name === "instance.updated" || ev.name === "install.completed") {
+        if (ev.name === "instance.updated" || ev.name === "install.completed" || ev.name === "modpack.import.completed") {
           const p = ev.payload as { id?: unknown; instance_id?: unknown } | undefined;
           if (p?.id === targetId || p?.instance_id === targetId) {
             void refreshMods(targetId);
@@ -427,9 +466,8 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
         const payload = ev.payload as { group_id?: unknown; error?: unknown } | undefined;
         if (
           typeof payload?.group_id !== "string" ||
-          (!payload.group_id.startsWith(`modinstall:${targetId}`) &&
-            !payload.group_id.startsWith(`modupdate:${targetId}`) &&
-            !payload.group_id.startsWith(`modpack:${targetId}`))
+          (!isInstanceDownload(payload.group_id, "modinstall", targetId) &&
+            !isInstanceDownload(payload.group_id, "modupdate", targetId))
         ) {
           return;
         }
@@ -450,14 +488,14 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
       void refreshResourcePacks(targetId);
       return subscribeBackendEvents((ev: BackendEventMessage) => {
         if (!isMountedRef.current || selectedIdRef.current !== targetId) return;
-        if (ev.name === "instance.updated") {
-          const p = ev.payload as { id?: unknown } | undefined;
-          if (p?.id === targetId) void refreshResourcePacks(targetId);
+        if (ev.name === "instance.updated" || ev.name === "modpack.import.completed") {
+          const p = ev.payload as { id?: unknown; instance_id?: unknown } | undefined;
+          if (p?.id === targetId || p?.instance_id === targetId) void refreshResourcePacks(targetId);
           return;
         }
         if (ev.name !== "download.completed" && ev.name !== "download.error") return;
         const payload = ev.payload as { group_id?: unknown; error?: unknown } | undefined;
-        if (typeof payload?.group_id !== "string" || !payload.group_id.startsWith(`resourcepackinstall:${targetId}`)) return;
+        if (typeof payload?.group_id !== "string" || !isInstanceDownload(payload.group_id, "resourcepackinstall", targetId)) return;
         void (async () => {
           await refreshResourcePacks(targetId);
           if (isMountedRef.current && selectedIdRef.current === targetId) {
@@ -474,14 +512,14 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
       void refreshShaders(targetId);
       return subscribeBackendEvents((ev: BackendEventMessage) => {
         if (!isMountedRef.current || selectedIdRef.current !== targetId) return;
-        if (ev.name === "instance.updated") {
-          const p = ev.payload as { id?: unknown } | undefined;
-          if (p?.id === targetId) void refreshShaders(targetId);
+        if (ev.name === "instance.updated" || ev.name === "modpack.import.completed") {
+          const p = ev.payload as { id?: unknown; instance_id?: unknown } | undefined;
+          if (p?.id === targetId || p?.instance_id === targetId) void refreshShaders(targetId);
           return;
         }
         if (ev.name !== "download.completed" && ev.name !== "download.error") return;
         const payload = ev.payload as { group_id?: unknown; error?: unknown } | undefined;
-        if (typeof payload?.group_id !== "string" || !payload.group_id.startsWith(`shaderinstall:${targetId}`)) return;
+        if (typeof payload?.group_id !== "string" || !isInstanceDownload(payload.group_id, "shaderinstall", targetId)) return;
         void (async () => {
           await refreshShaders(targetId);
           if (isMountedRef.current && selectedIdRef.current === targetId) {
@@ -507,11 +545,11 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   }, [mods, modsSearch, catalogMatches]);
 
   const availableUpdatesCount = useMemo(() => {
-    return Object.values(modUpdates).filter((u) => u.has_update && u.new_download_url).length;
+    return Object.values(modUpdates).filter((u) => u.has_update && u.new_download_url && u.new_filename).length;
   }, [modUpdates]);
 
   const handleCheckModUpdates = async () => {
-    if (!selected) return;
+    if (!selected || batchUpdatingModsRef.current || modUpdateRequests.current.size) return;
     const targetId = selected.id;
     setCheckingUpdates(true);
     try {
@@ -522,7 +560,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
       let found = 0;
       for (const u of updates || []) {
         map[u.current_filename] = u;
-        if (u.has_update && u.new_download_url) found++;
+        if (u.has_update && u.new_download_url && u.new_filename) found++;
       }
       setModUpdates(map);
       if (found > 0) {
@@ -541,29 +579,48 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
     }
   };
 
+  const enqueueModUpdate = async (instanceId: string, update: ModUpdateInfo) => {
+    if (!update.new_download_url || !update.new_filename) {
+      throw new Error("Для данного мода нет ссылки на обновление");
+    }
+    await api.applyInstanceModUpdate({
+      id: instanceId,
+      current_filename: update.current_filename,
+      new_filename: update.new_filename,
+      new_url: update.new_download_url,
+      new_size: update.new_size,
+      new_sha1: update.new_sha1,
+    });
+    if (isMountedRef.current && selectedIdRef.current === instanceId) {
+      setModUpdates((current) => {
+        if (current[update.current_filename] !== update) return current;
+        const next = { ...current };
+        delete next[update.current_filename];
+        return next;
+      });
+    }
+  };
+
   const handleApplyModUpdate = async (mod: InstalledModRef) => {
-    if (!selected) return;
+    if (!selected || selected.in_use || checkingUpdates || batchUpdatingModsRef.current) return;
     const targetId = selected.id;
     const info = modUpdates[mod.filename];
     if (!info || !info.new_download_url || !info.new_filename) {
       onToast("Для данного мода нет ссылки на обновление", "err");
       return;
     }
+    const requestKey = `${targetId}:${mod.filename}`;
+    if (modUpdateRequests.current.has(requestKey)) return;
+    modUpdateRequests.current.add(requestKey);
     setBusyUpdatingMods((cur) => new Set(cur).add(mod.filename));
     try {
-      await api.applyInstanceModUpdate({
-        id: targetId,
-        current_filename: mod.filename,
-        new_filename: info.new_filename,
-        new_url: info.new_download_url,
-        new_size: info.new_size,
-        new_sha1: info.new_sha1,
-      });
+      await enqueueModUpdate(targetId, info);
       onToast(`Обновление «${info.project_title || info.new_filename}» поставлено в загрузку`, "ok");
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), "err");
     } finally {
-      if (isMountedRef.current) {
+      modUpdateRequests.current.delete(requestKey);
+      if (isMountedRef.current && selectedIdRef.current === targetId) {
         setBusyUpdatingMods((cur) => {
           const next = new Set(cur);
           next.delete(mod.filename);
@@ -574,24 +631,32 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   };
 
   const handleApplyAllModUpdates = async () => {
-    if (!selected) return;
+    if (!selected || selected.in_use || checkingUpdates || batchUpdatingModsRef.current || modUpdateRequests.current.size) return;
     const targetId = selected.id;
     const candidates = Object.values(modUpdates).filter((u) => u.has_update && u.new_download_url && u.new_filename);
     if (candidates.length === 0) return;
+    batchUpdatingModsRef.current = true;
+    setBatchUpdatingMods(true);
+    let queued = 0;
+    const errors: string[] = [];
     try {
-      for (const c of candidates) {
-        await api.applyInstanceModUpdate({
-          id: targetId,
-          current_filename: c.current_filename,
-          new_filename: c.new_filename!,
-          new_url: c.new_download_url!,
-          new_size: c.new_size,
-          new_sha1: c.new_sha1,
-        });
+      for (const update of candidates) {
+        try {
+          await enqueueModUpdate(targetId, update);
+          queued++;
+        } catch (err) {
+          const name = update.project_title || update.current_filename;
+          errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
-      onToast(`Поставлено в загрузку обновлений: ${candidates.length}`, "ok");
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : String(err), "err");
+      if (errors.length > 0) {
+        onToast(`Обновления «${selected.name}»: в очереди ${queued} из ${candidates.length}, не добавлено ${errors.length}. ${errors[0]}`, "err");
+      } else {
+        onToast(`Поставлено в загрузку обновлений: ${queued}`, "ok");
+      }
+    } finally {
+      batchUpdatingModsRef.current = false;
+      if (isMountedRef.current) setBatchUpdatingMods(false);
     }
   };
 
@@ -602,7 +667,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
     try {
       const res = await api.setAllInstanceModsEnabled(targetId, enabled);
       if (isMountedRef.current && selectedIdRef.current === targetId) {
-        setMods(Array.isArray(res) ? res : []);
+        updateModFiles(targetId, res);
       }
       await onRefresh();
       onToast(enabled ? "Все моды включены" : "Все моды отключены", "ok");
@@ -622,7 +687,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
     try {
       const res = await api.deleteMultipleInstanceMods(targetId, Array.from(selectedMods));
       if (isMountedRef.current && selectedIdRef.current === targetId) {
-        setMods(Array.isArray(res) ? res : []);
+        updateModFiles(targetId, res);
         setSelectedMods(new Set());
         setConfirmDeleteSelectedMods(false);
       }
@@ -664,7 +729,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
     try {
       const res = await action();
       if (isMountedRef.current && selectedIdRef.current === targetId) {
-        setMods(Array.isArray(res) ? res : []);
+        updateModFiles(targetId, res);
       }
       await onRefresh();
       onToast(success, "ok");
@@ -794,17 +859,17 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
     setEditAccountId(selected.launch_settings?.account_id || "");
   }, [selected?.id, selected?.updated_at]);
 
+  const loadProfileJava = async () => {
+    const snapshot = await api.getJavaRuntimes(false);
+    if (isMountedRef.current && detailTabRef.current === "settings") setJavaList(snapshot.runtimes || []);
+  };
+
+  useWebPolling(loadProfileJava, 4000, Boolean(selected?.id) && detailTab === "settings");
+
   // Загрузка доступных Java Runtimes + автообновление при установке/удалении Java
   useEffect(() => {
     if (!selected || detailTab !== "settings") return;
-    api
-      .getJavaRuntimes(false)
-      .then((snap) => {
-        if (isMountedRef.current) {
-          setJavaList(snap.runtimes || []);
-        }
-      })
-      .catch(() => {});
+    void loadProfileJava().catch(() => {});
     return subscribeBackendEvents((ev: BackendEventMessage) => {
       if (!isMountedRef.current) return;
       if (ev.name === "java.updated" && ev.payload && typeof ev.payload === "object") {
@@ -1195,19 +1260,19 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
                 <button
                   type="button"
                   className="btn btn-ghost btn-xs"
-                  disabled={modsLoading || checkingUpdates}
+                  disabled={modsLoading || checkingUpdates || batchUpdatingMods || busyUpdatingMods.size > 0}
                   onClick={handleCheckModUpdates}
                 >
                   {checkingUpdates ? "Поиск обновлений…" : "Проверить обновления"}
                 </button>
-                {availableUpdatesCount > 0 && (
+                {(availableUpdatesCount > 0 || batchUpdatingMods) && (
                   <button
                     type="button"
                     className="btn btn-primary btn-xs"
-                    disabled={selected.in_use}
+                    disabled={selected.in_use || checkingUpdates || batchUpdatingMods || busyUpdatingMods.size > 0}
                     onClick={handleApplyAllModUpdates}
                   >
-                    Обновить все ({availableUpdatesCount})
+                    {batchUpdatingMods ? "Добавление в очередь…" : `Обновить все (${availableUpdatesCount})`}
                   </button>
                 )}
                 {(mods || []).length > 0 && (
@@ -1333,7 +1398,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
                           <button
                             type="button"
                             className="btn btn-primary btn-xs"
-                            disabled={isUpdating || selected.in_use}
+                            disabled={isUpdating || selected.in_use || checkingUpdates || batchUpdatingMods}
                             onClick={() => void handleApplyModUpdate(mod)}
                           >
                             {isUpdating ? "Обновление…" : "Обновить"}

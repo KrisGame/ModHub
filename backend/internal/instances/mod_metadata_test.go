@@ -13,7 +13,44 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestInstalledModSnapshotsTrackSameSizeReplacement(t *testing.T) {
+	manager, _, _ := setupTestInstanceManager(t, nil)
+	instance, err := manager.Create(CreateInstanceRequest{Name: "Mod replacement"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(instance.GameDir, "mods", "same.jar")
+	mods := NewMods(manager, nil, nil)
+	var firstSize int64
+	for i, version := range []string{"1.0", "2.0"} {
+		writeMetadataTestJar(t, path, map[string][]byte{
+			"fabric.mod.json": []byte(`{"id":"demo","version":"` + version + `"}`),
+		})
+		modified := time.Unix(1_750_000_000, int64(i)*100*int64(time.Millisecond))
+		if err := os.Chtimes(path, modified, modified); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := manager.Get(instance.ID)
+		if err != nil || len(snapshot.InstalledMods) != 1 {
+			t.Fatalf("expected one mod in instance snapshot, got %v, %v", snapshot.InstalledMods, err)
+		}
+		files, err := mods.List(instance.ID)
+		if err != nil || len(files) != 1 {
+			t.Fatalf("expected one mod in enriched mod list, got %v, %v", files, err)
+		}
+		if snapshot.InstalledMods[0].ModifiedAtMS != modified.UnixMilli() || files[0].ModifiedAtMS != modified.UnixMilli() || files[0].Version != version {
+			t.Fatalf("replacement missing from snapshot or enriched list: %v, %v", snapshot.InstalledMods, files)
+		}
+		if i == 0 {
+			firstSize = files[0].Size
+		} else if files[0].Size != firstSize {
+			t.Fatalf("test fixture changed file size: %d != %d", files[0].Size, firstSize)
+		}
+	}
+}
 
 func TestInstalledModsListReadsJarMetadata(t *testing.T) {
 	manager, _, _ := setupTestInstanceManager(t, nil)

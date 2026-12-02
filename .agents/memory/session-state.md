@@ -7,6 +7,8 @@
 
 ## Latest work
 
+- Web mode refreshes download queue, Java state, and profile mods via visibility-aware polling; desktop modpack import refresh uses the instance ID. Batch mod updates prevent duplicate submissions and report partial results.
+
 - Download attempts now wait for worker cleanup before retry/resume, validate ranged responses and expected size, and serialize cancellation with final replacement. Expected size persists separately; checksum-less partials without a current strong ETag restart safely.
 
 - Modpack import now preserves targets on backup failure, commits pack metadata and inventory atomically, cancels imports on shutdown, and retains terminal progress for desktop/web; already written files remain after cancellation or database errors.
