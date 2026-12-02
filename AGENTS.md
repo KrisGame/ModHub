@@ -4,8 +4,8 @@ ModHub is a hybrid desktop and web Minecraft launcher. The backend uses Go 1.22,
 
 ## Codex Workflow
 
-- Use the current Codex conversation to own the task. For substantive changes, follow the `$modhub-task` skill in `.agents/skills/modhub-task/SKILL.md`.
-- Keep routine edits in one agent. For genuinely independent work, Codex roles are defined in `.codex/agents/`. Use the architect for cross-module design, developer for isolated edits, reviewer for independent review, and QA engineer for isolated verification.
+- The current Codex chat owns the task. New ModHub sessions default to GPT-6 Luna for quick questions and low-risk, local edits.
+- For substantive work, follow `$modhub-task` and delegate the core analysis or implementation to the GPT-6.2 Sol `developer` role, unless the current chat is already using Sol. Treat cross-module contracts, migrations, and security-sensitive or hard-to-reproduce regressions as substantive. Use the other roles only for distinct work.
 - For analysis and plans, use read-only inspection. For changes, the current agent owns verification and Git operations.
 
 ## Token & Context Discipline

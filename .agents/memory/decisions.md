@@ -11,4 +11,4 @@
    - Downloads and media fetches validate URLs (`netx/urlsecurity.go`) and enforce size limits (`netx/httpclient.go`). Modpack/ZIP extraction validates paths against Zip Slip traversal (`modpacks/security.go`).
 5. **Codex development workflow**
    - Repository-wide instructions live in `AGENTS.md`. Reusable workflows live in `.agents/skills/` and can be invoked with `$skill-name`. Codex loads custom subagent roles from `.codex/agents/`.
-   - The current Codex conversation owns the task. Roles inherit the session model and are used for distinct tracks when available.
+   - The current Codex chat owns the task. GPT-6 Luna is the project default for quick work. GPT-6.2 Sol handles substantive analysis and implementation through the `developer` role or an active Sol chat.
