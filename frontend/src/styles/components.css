@@ -2681,6 +2681,11 @@ mark.hl-match {
   background: var(--bg-elevated);
   text-decoration: none;
 }
+.card-ctx-item:focus-visible {
+  outline: 2px solid var(--accent-primary, #8eb6ff);
+  outline-offset: -2px;
+  background: var(--bg-elevated);
+}
 .card-ctx-sep {
   height: 1px;
   background: var(--border-subtle);

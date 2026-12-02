@@ -5,6 +5,7 @@ import { DependencyTreeList } from "./DependencyTreeList";
 import { ModDependenciesTab } from "./modmodal/ModDependenciesTab";
 import { ModSourcesTab } from "./modmodal/ModSourcesTab";
 import { useOverlayTransition, useScrollFade } from "../hooks";
+import { useModalFocus } from "../hooks/useModalFocus";
 import { installModWithDependencies } from "../utils/profileModInstall";
 import { CategoryIcon, CloseIcon, EnvBadgeIcon, LoaderIcon, PlatformPill } from "../icons";
 import type {
@@ -194,20 +195,11 @@ export const ModModal: React.FC<ModModalProps> = ({
   const [depsError, setDepsError] = useState("");
   const [depsLoadedKey, setDepsLoadedKey] = useState("");
 
-  const modalWinRef = useRef<HTMLDivElement | null>(null);
+  const modalWinRef = useModalFocus(isOpen && mounted && shown, onClose);
   const modalBodyRef = useRef<HTMLDivElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const descRef = useRef<HTMLDivElement | null>(null);
   const [tabInd, setTabInd] = useState({ left: 0, width: 0, ready: false });
-
-  useEffect(() => {
-    if (!item) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [item, onClose]);
 
   useEffect(() => {
     // Always abort all in-flight per-project requests and bump sequences when project changes or modal closes
@@ -833,7 +825,7 @@ export const ModModal: React.FC<ModModalProps> = ({
       onClick={onClose}
     >
       {activeItem && (
-        <div ref={modalWinRef} className="modal-window modal-xl" onClick={(e) => e.stopPropagation()}>
+        <div ref={modalWinRef} tabIndex={-1} className="modal-window modal-xl" onClick={(e) => e.stopPropagation()}>
           <div className="modal-header" id="modModalHeader">
             <div
               className={`modal-hero-bg${heroPhoto ? (heroPhotoReady ? " has-photo is-photo-loaded" : " has-photo is-photo-loading") : " has-glow"}`}

@@ -7,6 +7,8 @@
 
 ## Latest work
 
+- Catalog, quick download and install dialogs share modal focus handling; the catalog context menu supports keyboard opening, navigation and focus restoration.
+
 - Build checks prepare embedded frontend assets before Go compilation; Windows builds no longer kill other instances, verify Wails output, and embed icon, manifest and version metadata in direct builds.
 
 - Web mode refreshes download queue, Java state, and profile mods via visibility-aware polling; desktop modpack import refresh uses the instance ID. Batch mod updates prevent duplicate submissions and report partial results.

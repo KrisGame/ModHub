@@ -188,6 +188,15 @@ export const ModCard: React.FC<ModCardProps> = React.memo(({
     onOpen(item);
   };
 
+  const handleCardKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, clientX: rect.left + 20, clientY: rect.top + 20,
+    }));
+  };
+
 
   const isInstalled = Boolean(installedInfo && !installedInfo.has_update);
 
@@ -285,6 +294,7 @@ export const ModCard: React.FC<ModCardProps> = React.memo(({
         className={`mod-card tbl-list-row${showLoadersCol ? "" : " no-loaders-col"}${isCtxActive ? " is-ctx-active" : ""}`}
         onClick={handleCardOpen}
         onContextMenu={(e) => onContextMenu(e, item)}
+        onKeyDown={handleCardKeyDown}
         onMouseEnter={handleMouseEnter}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
@@ -454,6 +464,7 @@ export const ModCard: React.FC<ModCardProps> = React.memo(({
       className={`mod-card${isCtxActive ? " is-ctx-active" : ""}`}
       onClick={handleCardOpen}
       onContextMenu={(e) => onContextMenu(e, item)}
+      onKeyDown={handleCardKeyDown}
       onMouseEnter={handleMouseEnter}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}

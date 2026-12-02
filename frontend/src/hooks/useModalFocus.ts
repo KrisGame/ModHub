@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 
 const focusable = 'button, input, select, textarea, a[href], [tabindex], [contenteditable="true"]';
+const modalStack: HTMLElement[] = [];
 
 export function useModalFocus(open: boolean, onClose: () => void, busy = false) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -11,9 +12,11 @@ export function useModalFocus(open: boolean, onClose: () => void, busy = false) 
     const dialog = dialogRef.current;
     if (!open || !dialog) return;
     const previous = document.activeElement;
+    modalStack.push(dialog);
     dialog.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (modalStack[modalStack.length - 1] !== dialog) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -31,7 +34,10 @@ export function useModalFocus(open: boolean, onClose: () => void, busy = false) 
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      const index = modalStack.lastIndexOf(dialog);
+      const wasTop = index === modalStack.length - 1;
+      if (index >= 0) modalStack.splice(index, 1);
+      if (wasTop && previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, [open]);
   return dialogRef;

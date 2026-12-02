@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../api";
 import { useOverlayTransition } from "../hooks";
+import { useModalFocus } from "../hooks/useModalFocus";
 import { CloseIcon, LoaderIcon } from "../icons";
 import type { GameInstance, ProjectCard, VersionFile } from "../types";
 import {
@@ -32,22 +33,11 @@ export const InstallToProfileModal: React.FC<InstallToProfileModalProps> = ({
   onInstalledSuccess,
 }) => {
   const { mounted, shown } = useOverlayTransition(open && Boolean(item), 230);
+  const dialogRef = useModalFocus(open && Boolean(item) && mounted && shown, onClose);
   const [versions, setVersions] = useState<VersionFile[]>([]);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [installedInstanceIds, setInstalledInstanceIds] = useState<Set<string>>(() => new Set());
   const [installingInstanceId, setInstallingInstanceId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
 
   // Load versions & scan instances for already installed files
   useEffect(() => {
@@ -177,6 +167,8 @@ export const InstallToProfileModal: React.FC<InstallToProfileModalProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal-window modal-install-profile"
         onClick={(e) => e.stopPropagation()}
       >

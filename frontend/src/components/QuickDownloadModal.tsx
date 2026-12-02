@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { useOverlayTransition } from "../hooks";
+import { useModalFocus } from "../hooks/useModalFocus";
 import { CloseIcon, LoaderIcon, PlatformPill } from "../icons";
 import type { DepTreeNode, ModDetailsResponse, ProjectCard, VersionFile } from "../types";
 import {
@@ -68,6 +69,7 @@ export const QuickDownloadModal: React.FC<QuickDownloadModalProps> = ({
 }) => {
   const isOpen = Boolean(item);
   const { mounted, shown } = useOverlayTransition(isOpen, 230);
+  const dialogRef = useModalFocus(isOpen && mounted && shown, onClose);
   const [activeItem, setActiveItem] = useState<ProjectCard | null>(preloadedDetails?.merged_item || item);
   const [versions, setVersions] = useState<VersionFile[]>(() => preloadedDetails?.versions || []);
   const [loading, setLoading] = useState(() => Boolean(item && !preloadedDetails?.versions));
@@ -81,18 +83,6 @@ export const QuickDownloadModal: React.FC<QuickDownloadModalProps> = ({
   const [dlErrorMsg, setDlErrorMsg] = useState("");
   const [pendingMediumDeps, setPendingMediumDeps] = useState<DepTreeNode[]>([]);
   const [projectBody, setProjectBody] = useState(() => preloadedDetails?.body || "");
-
-  useEffect(() => {
-    if (!item) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [item, onClose]);
 
   useEffect(() => {
     if (!item) return;
@@ -393,7 +383,7 @@ export const QuickDownloadModal: React.FC<QuickDownloadModalProps> = ({
       aria-hidden={!shown}
       onClick={onClose}
     >
-      <div className="modal-window modal-qd" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} tabIndex={-1} className="modal-window modal-qd" onClick={(e) => e.stopPropagation()}>
         <div
           className="modal-header qd-header"
           style={{ "--qd-glow-rgb": headerGlowRgb } as React.CSSProperties}
