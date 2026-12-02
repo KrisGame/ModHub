@@ -10,6 +10,50 @@ import (
 	"modhub/internal/storage"
 )
 
+type modrinthHashVersion struct {
+	ID            string `json:"id"`
+	ProjectID     string `json:"project_id"`
+	VersionNumber string `json:"version_number"`
+	Files         []struct {
+		Filename string `json:"filename"`
+		Primary  bool   `json:"primary"`
+	} `json:"files"`
+}
+
+func lookupModrinthVersionsByHash(httpClient *netx.HTTPClient, hashes []string) (map[string]modrinthHashVersion, error) {
+	var matched map[string]modrinthHashVersion
+	err := httpClient.PostJSON(domain.ModrinthAPI+"/version_files", map[string]any{
+		"hashes":    hashes,
+		"algorithm": "sha1",
+	}, nil, &matched)
+	return matched, err
+}
+
+func LookupModrinthHashProjects(httpClient *netx.HTTPClient, hashes []string) map[string]string {
+	projects := make(map[string]string)
+	unique := make([]string, 0, len(hashes))
+	seen := make(map[string]bool)
+	for _, hash := range hashes {
+		if !seen[hash] {
+			seen[hash] = true
+			unique = append(unique, hash)
+		}
+	}
+	for start := 0; start < len(unique); start += 500 {
+		end := min(start+500, len(unique))
+		matched, err := lookupModrinthVersionsByHash(httpClient, unique[start:end])
+		if err != nil {
+			break
+		}
+		for hash, version := range matched {
+			if version.ProjectID != "" {
+				projects[hash] = version.ProjectID
+			}
+		}
+	}
+	return projects
+}
+
 func LookupInstalledHashesModrinth(httpClient *netx.HTTPClient, hashes []string, mcVer, loader string) map[string]any {
 	clean := []string{}
 	seen := map[string]struct{}{}
@@ -28,19 +72,8 @@ func LookupInstalledHashesModrinth(httpClient *netx.HTTPClient, hashes []string,
 	if len(clean) == 0 {
 		return map[string]any{}
 	}
-	var matched map[string]struct {
-		ID            string `json:"id"`
-		ProjectID     string `json:"project_id"`
-		VersionNumber string `json:"version_number"`
-		Files         []struct {
-			Filename string `json:"filename"`
-			Primary  bool   `json:"primary"`
-		} `json:"files"`
-	}
-	if err := httpClient.PostJSON(domain.ModrinthAPI+"/version_files", map[string]any{
-		"hashes":    clean,
-		"algorithm": "sha1",
-	}, nil, &matched); err != nil || len(matched) == 0 {
+	matched, err := lookupModrinthVersionsByHash(httpClient, clean)
+	if err != nil || len(matched) == 0 {
 		return map[string]any{}
 	}
 	latestByHash := map[string]struct {

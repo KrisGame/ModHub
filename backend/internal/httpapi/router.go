@@ -120,6 +120,7 @@ func (s *Server) mountAPIRoutes(r chi.Router) {
 
 			// Instance Manager endpoints (web/dev fallback)
 			gz.Get("/instances", s.handleListInstances)
+			gz.Get("/instances/{id}/catalog-matches", s.handleInstanceCatalogMatches)
 			gz.Get("/instances/{id}/mods", s.handleListInstanceMods)
 			gz.Post("/instances/mods/toggle", s.handleSetInstanceModEnabled)
 			gz.Post("/instances/mods/toggle-all", s.handleSetAllInstanceModsEnabled)
@@ -1044,6 +1045,19 @@ func (s *Server) handleGetInstanceFiles(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "files": sum})
+}
+
+func (s *Server) handleInstanceCatalogMatches(w http.ResponseWriter, r *http.Request) {
+	matches, err := s.container.InstanceCatalogMatches(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("type"))
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, instances.ErrInstanceNotFound) {
+			status = http.StatusNotFound
+		}
+		writeErr(w, status, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, matches)
 }
 
 func (s *Server) handleListInstanceMods(w http.ResponseWriter, r *http.Request) {

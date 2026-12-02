@@ -1539,6 +1539,7 @@ export const App: React.FC = () => {
             onLoadLogs={launcher.loadInstanceLogs}
             onClearDisplayLogs={launcher.clearDisplayLogs}
             onNavigate={handleSelectSection}
+            onOpenProject={openCard}
             onToast={pushToast}
             modInstallTarget={modInstallTarget}
             onArmModInstall={(inst) => {

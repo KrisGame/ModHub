@@ -16,6 +16,7 @@ import { desktopBridge, subscribeBackendEvents } from "../services/bridge";
 import type { BackendEventMessage } from "../services/bridge";
 import type {
   AccountView,
+  ProjectCard,
   CreateInstanceInput,
   DeleteInstanceInput,
   DuplicateInstanceInput,
@@ -39,7 +40,7 @@ import type {
   ShaderPackRef,
   WorldRef,
 } from "../types";
-import { formatBytes, formatDate, formatLoaderName } from "../utils";
+import { cachedIconUrl, formatBytes, formatDate, formatLoaderName } from "../utils";
 
 type DetailTab = "mods" | "resourcepacks" | "shaders" | "worlds" | "versions" | "settings" | "console";
 type SortBy = "updated" | "name" | "created" | "mc_version";
@@ -68,12 +69,21 @@ interface InstancesPageProps {
   onLoadLogs: (instanceId: string) => Promise<void>;
   onClearDisplayLogs: (instanceId: string) => void;
   onNavigate: (section: AppSection) => void;
+  onOpenProject: (project: ProjectCard) => void;
   onToast: (text: string, kind?: "info" | "ok" | "err") => void;
   modInstallTarget?: { id: string; name: string } | null;
   onArmModInstall: (inst: GameInstance) => void;
   onClearModInstall: () => void;
   requestedInstanceSelect?: { id: string; nonce: number } | null;
   activeInstallsById?: Record<string, InstallProgressInfo>;
+}
+
+function ProfileCatalogIcon({ project, fallback }: { project?: ProjectCard; fallback: React.ReactNode }) {
+  const icon = project?.icon_url ? cachedIconUrl(project.icon_url, 96) : "";
+  const [failedIcon, setFailedIcon] = useState("");
+  if (!icon || icon === failedIcon) return <>{fallback}</>;
+  return <img className="mh-profile-catalog-icon" src={icon} width={32} height={32} alt=""
+    loading="lazy" onError={() => setFailedIcon(icon)} />;
 }
 
 const SORT_OPTS: CustomSelectOption[] = [
@@ -150,6 +160,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   onLoadLogs,
   onClearDisplayLogs,
   onNavigate,
+  onOpenProject,
   onToast,
   modInstallTarget = null,
   onArmModInstall,
@@ -218,6 +229,26 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   const [shadersSearch, setShadersSearch] = useState("");
   const [shadersLoading, setShadersLoading] = useState(false);
   const [busyShaders, setBusyShaders] = useState<Set<string>>(() => new Set());
+
+  const catalogType = detailTab === "mods" ? "mod" : detailTab === "resourcepacks" ? "resourcepack" : detailTab === "shaders" ? "shader" : null;
+  const catalogRows = catalogType === "mod" ? mods : catalogType === "resourcepack" ? resourcePacks : catalogType === "shader" ? shaders : null;
+  const [catalogResult, setCatalogResult] = useState<{ id: string; rows: typeof catalogRows; matches: Record<string, ProjectCard> } | null>(null);
+  const catalogMatches = catalogResult && catalogResult.id === selectedId && catalogResult.rows === catalogRows ? catalogResult.matches : null;
+
+  useEffect(() => {
+    if (!selectedId || !catalogType || !catalogRows?.length) return;
+    let active = true;
+    void api.instanceCatalogMatches(selectedId, catalogType).then((matches) => {
+      if (active) setCatalogResult({ id: selectedId, rows: catalogRows, matches });
+    }).catch(() => {
+      if (active) setCatalogResult(null);
+    });
+    return () => { active = false; };
+  }, [selectedId, catalogType, catalogRows]);
+
+  function catalogProject(filename: string): ProjectCard | undefined {
+    return catalogMatches && Object.prototype.hasOwnProperty.call(catalogMatches, filename) ? catalogMatches[filename] : undefined;
+  }
 
   // Worlds / Saves state
   const [worlds, setWorlds] = useState<WorldRef[]>([]);
@@ -471,8 +502,9 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   const filteredMods = useMemo(() => {
     const list = Array.isArray(mods) ? mods : [];
     const q = modsSearch.trim().toLocaleLowerCase();
-    return q ? list.filter((mod) => (mod?.filename || "").toLocaleLowerCase().includes(q)) : list;
-  }, [mods, modsSearch]);
+    return q ? list.filter((mod) => [mod.filename, installedModTitle(mod), catalogMatches?.[mod.filename]?.title]
+      .some((value) => value?.toLocaleLowerCase().includes(q))) : list;
+  }, [mods, modsSearch, catalogMatches]);
 
   const availableUpdatesCount = useMemo(() => {
     return Object.values(modUpdates).filter((u) => u.has_update && u.new_download_url).length;
@@ -652,8 +684,9 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   const filteredResourcePacks = useMemo(() => {
     const list = Array.isArray(resourcePacks) ? resourcePacks : [];
     const q = rpSearch.trim().toLocaleLowerCase();
-    return q ? list.filter((p) => (p.name || p.filename).toLocaleLowerCase().includes(q)) : list;
-  }, [resourcePacks, rpSearch]);
+    return q ? list.filter((p) => [p.filename, p.name, catalogMatches?.[p.filename]?.title]
+      .some((value) => value?.toLocaleLowerCase().includes(q))) : list;
+  }, [resourcePacks, rpSearch, catalogMatches]);
 
   const runRpAction = async (filename: string, action: () => Promise<ResourcePackRef[]>, success: string) => {
     if (!selected) return;
@@ -681,8 +714,9 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
   const filteredShaders = useMemo(() => {
     const list = Array.isArray(shaders) ? shaders : [];
     const q = shadersSearch.trim().toLocaleLowerCase();
-    return q ? list.filter((s) => (s.name || s.filename).toLocaleLowerCase().includes(q)) : list;
-  }, [shaders, shadersSearch]);
+    return q ? list.filter((s) => [s.filename, s.name, catalogMatches?.[s.filename]?.title]
+      .some((value) => value?.toLocaleLowerCase().includes(q))) : list;
+  }, [shaders, shadersSearch, catalogMatches]);
 
   const runShaderAction = async (filename: string, action: () => Promise<ShaderPackRef[]>, success: string) => {
     if (!selected) return;
@@ -1259,6 +1293,8 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
             {filteredMods.length > 0 ? (
               <div className="mh-dl-list">
                 {filteredMods.map((mod) => {
+                  const project = catalogProject(mod.filename);
+                  const title = project?.title || installedModTitle(mod);
                   const upd = modUpdates[mod.filename];
                   const hasUpd = upd?.has_update && upd.new_download_url;
                   const isUpdating = busyUpdatingMods.has(mod.filename);
@@ -1272,11 +1308,11 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
                           aria-label={`Выбрать ${mod.filename}`}
                         />
                       </label>
-                      <InstalledModIcon mod={mod} />
+                      <ProfileCatalogIcon project={project} fallback={<InstalledModIcon mod={mod} />} />
                       <div className="mh-installed-mod-info">
                         <div className="mh-installed-mod-title-line">
-                          <button type="button" className="mh-installed-mod-title-button" title={`Открыть мод ${installedModTitle(mod)}`} onClick={() => setOpenedMod(mod)}>
-                            {installedModTitle(mod)}
+                          <button type="button" className="mh-installed-mod-title-button" title={`Открыть мод ${title}`} onClick={() => project ? onOpenProject(project) : setOpenedMod(mod)}>
+                            {title}
                           </button>
                           {hasUpd && (
                             <span className="mh-installed-mod-update">
@@ -1285,7 +1321,7 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
                           )}
                         </div>
                         <div className="mh-installed-mod-meta">
-                          <span className="mh-installed-mod-format">JAR</span>
+                          <span className="mh-profile-content-filename" title={mod.filename}>{mod.filename}</span>
                           <span>{formatBytes(mod.size)}</span>
                           <span className={`mh-installed-mod-state${mod.enabled ? " is-enabled" : " is-disabled"}`}>
                             <span aria-hidden="true" />{mod.enabled ? "Включён" : "Отключён"}
@@ -1380,39 +1416,47 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
 
             {(resourcePacks || []).length > 0 ? (
               <div className="mh-dl-list">
-                {filteredResourcePacks.map((rp) => (
-                  <div key={rp.filename} className="mh-saved-row" style={{ alignItems: "center" }}>
-                    <div style={{ marginRight: 12, display: "flex", alignItems: "center" }}>
-                      {rp.icon_data_url ? (
-                        <img src={rp.icon_data_url} alt="" style={{ width: 44, height: 44, borderRadius: 6, objectFit: "cover", imageRendering: "pixelated" }} />
-                      ) : (
-                        <div style={{ width: 44, height: 44, borderRadius: 6, background: "rgba(255,255,255,0.06)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20 }}>
-                          🎨
-                        </div>
-                      )}
+                {filteredResourcePacks.map((rp) => {
+                  const project = catalogProject(rp.filename);
+                  return (
+                    <div key={rp.filename} className={`mh-installed-mod-row mh-installed-pack-row${rp.enabled ? "" : " is-disabled"}`}>
+                      <div className="mh-profile-pack-icon">
+                        <ProfileCatalogIcon project={project} fallback={rp.icon_data_url ? (
+                          <img src={rp.icon_data_url} alt="" className="mh-profile-catalog-icon" />
+                        ) : (
+                          <div className="mh-profile-pack-placeholder" aria-hidden="true">
+                            🎨
+                          </div>
+                        )} />
+                      </div>
+                      <div className="mh-installed-mod-info">
+                        {project ? (
+                          <button type="button" className="mh-installed-mod-title-button" onClick={() => onOpenProject(project)}>{project.title || rp.name}</button>
+                        ) : (
+                          <span className="mh-saved-name" style={{ fontSize: "14px", fontWeight: 600 }}>{rp.name}</span>
+                        )}
+                        <span className="mh-installed-mod-meta mono-num">
+                          <span className="mh-profile-content-filename" title={rp.filename}>{rp.filename}</span>
+                          <span>{formatBytes(rp.size)} • {rp.enabled ? "Активен" : "Отключён"} {rp.pack_format > 0 ? `• Format ${rp.pack_format}` : ""}</span>
+                        </span>
+                        {rp.description && (
+                          <div className="mh-muted-meta" style={{ fontSize: "12px", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {rp.description}
+                          </div>
+                        )}
+                      </div>
+                      <div className="mh-installed-mod-actions">
+                        <button type="button" className="btn btn-ghost btn-xs" disabled={busyRp.has(rp.filename) || selected.in_use} onClick={() => void runRpAction(rp.filename, () => api.setInstanceResourcePackEnabled(selected.id, rp.filename, !rp.enabled), rp.enabled ? "Ресурспак отключён" : "Ресурспак включён")}>
+                          {busyRp.has(rp.filename) ? "Сохранение…" : rp.enabled ? "Отключить" : "Включить"}
+                        </button>
+                        <button type="button" className="btn btn-ghost btn-xs" disabled={busyRp.has(rp.filename) || selected.in_use} onClick={() => {
+                          if (!window.confirm(`Удалить ресурспак «${rp.name}» из профиля?`)) return;
+                          void runRpAction(rp.filename, () => api.deleteInstanceResourcePack(selected.id, rp.filename), "Ресурспак удалён");
+                        }}>Удалить</button>
+                      </div>
                     </div>
-                    <div className="mh-saved-info" style={{ flex: 1, minWidth: 0 }}>
-                      <span className="mh-saved-name" style={{ fontSize: "14px", fontWeight: 600 }}>{rp.name}</span>
-                      <span className="mh-saved-meta mono-num">
-                        {formatBytes(rp.size)} • {rp.enabled ? "Активен" : "Отключён"} {rp.pack_format > 0 ? `• Format ${rp.pack_format}` : ""} • <span title={rp.filename}>{rp.filename}</span>
-                      </span>
-                      {rp.description && (
-                        <div className="mh-muted-meta" style={{ fontSize: "12px", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {rp.description}
-                        </div>
-                      )}
-                    </div>
-                    <div className="mh-placeholder-actions">
-                      <button type="button" className="btn btn-ghost btn-xs" disabled={busyRp.has(rp.filename) || selected.in_use} onClick={() => void runRpAction(rp.filename, () => api.setInstanceResourcePackEnabled(selected.id, rp.filename, !rp.enabled), rp.enabled ? "Ресурспак отключён" : "Ресурспак включён")}>
-                        {busyRp.has(rp.filename) ? "Сохранение…" : rp.enabled ? "Отключить" : "Включить"}
-                      </button>
-                      <button type="button" className="btn btn-ghost btn-xs" disabled={busyRp.has(rp.filename) || selected.in_use} onClick={() => {
-                        if (!window.confirm(`Удалить ресурспак «${rp.name}» из профиля?`)) return;
-                        void runRpAction(rp.filename, () => api.deleteInstanceResourcePack(selected.id, rp.filename), "Ресурспак удалён");
-                      }}>Удалить</button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="mh-panel-empty">
@@ -1451,30 +1495,40 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
 
             {(shaders || []).length > 0 ? (
               <div className="mh-dl-list">
-                {filteredShaders.map((sh) => (
-                  <div key={sh.filename} className="mh-saved-row" style={{ alignItems: "center" }}>
-                    <div style={{ marginRight: 12, display: "flex", alignItems: "center" }}>
-                      <div style={{ width: 44, height: 44, borderRadius: 6, background: "rgba(255,255,255,0.06)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20 }}>
-                        ✨
+                {filteredShaders.map((sh) => {
+                  const project = catalogProject(sh.filename);
+                  return (
+                    <div key={sh.filename} className={`mh-installed-mod-row mh-installed-pack-row${sh.enabled ? "" : " is-disabled"}`}>
+                      <div className="mh-profile-pack-icon">
+                        <ProfileCatalogIcon project={project} fallback={
+                        <div className="mh-profile-pack-placeholder" aria-hidden="true">
+                          ✨
+                        </div>
+                        } />
+                      </div>
+                      <div className="mh-installed-mod-info">
+                        {project ? (
+                          <button type="button" className="mh-installed-mod-title-button" onClick={() => onOpenProject(project)}>{project.title || sh.name}</button>
+                        ) : (
+                          <span className="mh-saved-name" style={{ fontSize: "14px", fontWeight: 600 }}>{sh.name}</span>
+                        )}
+                        <span className="mh-installed-mod-meta mono-num">
+                          <span className="mh-profile-content-filename" title={sh.filename}>{sh.filename}</span>
+                          <span>{formatBytes(sh.size)} • {sh.enabled ? "Активен" : "Отключён"}</span>
+                        </span>
+                      </div>
+                      <div className="mh-installed-mod-actions">
+                        <button type="button" className="btn btn-ghost btn-xs" disabled={busyShaders.has(sh.filename) || selected.in_use} onClick={() => void runShaderAction(sh.filename, () => api.setInstanceShaderPackEnabled(selected.id, sh.filename, !sh.enabled), sh.enabled ? "Шейдер отключён" : "Шейдер включён")}>
+                          {busyShaders.has(sh.filename) ? "Сохранение…" : sh.enabled ? "Отключить" : "Включить"}
+                        </button>
+                        <button type="button" className="btn btn-ghost btn-xs" disabled={busyShaders.has(sh.filename) || selected.in_use} onClick={() => {
+                          if (!window.confirm(`Удалить шейдерпак «${sh.name}» из профиля?`)) return;
+                          void runShaderAction(sh.filename, () => api.deleteInstanceShaderPack(selected.id, sh.filename), "Шейдер удалён");
+                        }}>Удалить</button>
                       </div>
                     </div>
-                    <div className="mh-saved-info" style={{ flex: 1, minWidth: 0 }}>
-                      <span className="mh-saved-name" style={{ fontSize: "14px", fontWeight: 600 }}>{sh.name}</span>
-                      <span className="mh-saved-meta mono-num">
-                        {formatBytes(sh.size)} • {sh.enabled ? "Активен" : "Отключён"} • <span title={sh.filename}>{sh.filename}</span>
-                      </span>
-                    </div>
-                    <div className="mh-placeholder-actions">
-                      <button type="button" className="btn btn-ghost btn-xs" disabled={busyShaders.has(sh.filename) || selected.in_use} onClick={() => void runShaderAction(sh.filename, () => api.setInstanceShaderPackEnabled(selected.id, sh.filename, !sh.enabled), sh.enabled ? "Шейдер отключён" : "Шейдер включён")}>
-                        {busyShaders.has(sh.filename) ? "Сохранение…" : sh.enabled ? "Отключить" : "Включить"}
-                      </button>
-                      <button type="button" className="btn btn-ghost btn-xs" disabled={busyShaders.has(sh.filename) || selected.in_use} onClick={() => {
-                        if (!window.confirm(`Удалить шейдерпак «${sh.name}» из профиля?`)) return;
-                        void runShaderAction(sh.filename, () => api.deleteInstanceShaderPack(selected.id, sh.filename), "Шейдер удалён");
-                      }}>Удалить</button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="mh-panel-empty">

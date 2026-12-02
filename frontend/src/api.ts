@@ -1020,6 +1020,12 @@ export const api = {
     return r.files;
   },
 
+  async instanceCatalogMatches(id: string, contentType: ContentType): Promise<Record<string, ProjectCard>> {
+    const b = getWailsBridge();
+    if (b) return b.InstanceCatalogMatches(id, contentType);
+    return reqJSON(`/api/instances/${encodeURIComponent(id)}/catalog-matches?type=${encodeURIComponent(contentType)}`);
+  },
+
   async listInstanceMods(id: string): Promise<InstalledModRef[]> {
     const b = getWailsBridge();
     if (b) return b.ListInstanceMods(id);

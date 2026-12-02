@@ -179,6 +179,7 @@ export interface WailsDesktopBridge {
   VerifyInstance(id: string): Promise<InstanceIntegrityReport>;
   RepairInstance(id: string): Promise<InstanceIntegrityReport>;
   GetInstanceFiles(id: string): Promise<InstanceFilesSummary>;
+  InstanceCatalogMatches(id: string, contentType: string): Promise<Record<string, ProjectCard>>;
   ListInstanceMods(id: string): Promise<InstalledModRef[]>;
   SetInstanceModEnabled(req: { id: string; filename: string; enabled: boolean }): Promise<InstalledModRef[]>;
   DeleteInstanceMod(req: { id: string; filename: string }): Promise<InstalledModRef[]>;

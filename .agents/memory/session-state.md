@@ -18,6 +18,8 @@
 
 - Restored the original monochrome branding across SVG, PNG, Windows and tray icons. Direct Go builds stage the executable before embedding its icon and replacing the final file; resource failures now report the captured Win32 error code.
 
+- Profile mods, resource packs and shaders use exact Modrinth SHA-1 and configured CurseForge fingerprint matches to show catalog cards and open the shared catalog modal; unmatched files retain local details. Application source icons use the restored monochrome artwork.
+
 ## Verification and next action
 
 - Previous model routing used `gpt-6-luna` for quick tasks and `gpt-6.2-sol` for substantive tasks; replaced on 2026-12-02 with Terra as the default coordinator and Sol delegated by complexity.

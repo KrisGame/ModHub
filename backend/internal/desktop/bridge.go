@@ -621,6 +621,10 @@ func (b *Bridge) GetInstanceFiles(id string) (instances.InstanceFilesSummary, er
 	return b.container.Instances.GetFilesSummary(id)
 }
 
+func (b *Bridge) InstanceCatalogMatches(id, contentType string) (map[string]domain.ProjectCard, error) {
+	return b.container.InstanceCatalogMatches(b.activeCtx(), id, contentType)
+}
+
 func (b *Bridge) ListInstanceMods(id string) ([]instances.InstalledModRef, error) {
 	return b.container.Mods.List(id)
 }
