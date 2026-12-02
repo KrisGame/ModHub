@@ -152,6 +152,13 @@ export const AppNavRail: React.FC<AppNavRailProps> = React.memo(({
 
   return (
     <aside className="mh-nav-rail" aria-label="Навигация приложения">
+      <button type="button" className="mh-nav-brand" onClick={() => onSelectSection("home")} aria-label="ModHub — главная">
+        <img src="/assets/favicon.svg" alt="" className="mh-nav-logo" width={30} height={30} />
+        <span className="mh-nav-brand-text">
+          <span className="mh-nav-brand-name">ModHub</span>
+          <span className="mh-nav-brand-tag">Minecraft launcher</span>
+        </span>
+      </button>
       {/* Accounts Hero Widget above "Главная" + Quick Account Switcher */}
       <div className="mh-nav-accounts-box">
         <button

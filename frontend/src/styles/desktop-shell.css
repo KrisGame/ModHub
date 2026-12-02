@@ -629,6 +629,139 @@
   flex-shrink: 0;
 }
 
+.mh-mod-list-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 12px;
+}
+.mh-mod-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.mh-installed-mod-row {
+  display: grid;
+  grid-template-columns: 20px 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: linear-gradient(115deg, color-mix(in srgb, var(--bg-elevated) 92%, var(--bg-surface)), var(--bg-surface));
+  box-shadow: var(--edge-highlight);
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+.mh-installed-mod-row:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+  transform: translateY(-1px);
+}
+.mh-installed-mod-row.is-disabled {
+  background: color-mix(in srgb, var(--bg-surface) 85%, transparent);
+}
+.mh-installed-mod-select {
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  min-height: 36px;
+  cursor: pointer;
+}
+.mh-installed-mod-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid color-mix(in srgb, #69d6ac 34%, var(--border-subtle));
+  border-radius: 13px;
+  background: radial-gradient(circle at 30% 20%, rgba(105, 214, 172, .17), transparent 68%), var(--bg-page);
+  color: #69d6ac;
+  box-shadow: inset 0 1px rgba(255,255,255,.035), 0 5px 14px rgba(0,0,0,.15);
+}
+.mh-installed-mod-icon svg {
+  width: 30px;
+  height: 30px;
+}
+.mh-installed-mod-row.is-disabled .mh-installed-mod-icon {
+  color: var(--text-muted);
+  border-color: var(--border-subtle);
+}
+.mh-installed-mod-info {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  gap: 7px;
+}
+.mh-installed-mod-title-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.mh-installed-mod-title-line .mh-saved-name {
+  font-size: 14px;
+  letter-spacing: -.01em;
+}
+.mh-installed-mod-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+.mh-installed-mod-format,
+.mh-installed-mod-state,
+.mh-installed-mod-update {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 21px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-page) 60%, transparent);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.mh-installed-mod-state > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.mh-installed-mod-state.is-enabled {
+  color: var(--status-ok);
+  border-color: color-mix(in srgb, var(--status-ok) 32%, var(--border-subtle));
+  background: color-mix(in srgb, var(--status-ok) 9%, var(--bg-page));
+}
+.mh-installed-mod-state.is-enabled > span { background: var(--status-ok); }
+.mh-installed-mod-update {
+  color: var(--status-ok);
+  border-color: color-mix(in srgb, var(--status-ok) 38%, var(--border-subtle));
+  background: color-mix(in srgb, var(--status-ok) 10%, var(--bg-page));
+}
+.mh-installed-mod-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
 .mh-roadmap-desc {
   margin: 0;
   font-size: 12.8px;
@@ -770,6 +903,20 @@
   .mh-home-stats-grid,
   .mh-recent-grid {
     grid-template-columns: 1fr;
+  }
+  .mh-installed-mod-row {
+    grid-template-columns: 20px 42px minmax(0, 1fr);
+    gap: 10px;
+    padding: 11px;
+  }
+  .mh-installed-mod-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 11px;
+  }
+  .mh-installed-mod-actions {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
   }
 }
 

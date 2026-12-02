@@ -94,6 +94,11 @@ if not errorlevel 1 (
     popd
     goto :fail
   )
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "..\scripts\dev\set-exe-icon.ps1" -Executable "..\modhub.exe" -Icon "build\windows\icon.ico"
+  if errorlevel 1 (
+    popd
+    goto :fail
+  )
 )
 popd
 

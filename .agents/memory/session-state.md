@@ -13,6 +13,7 @@
 - Launcher triage lives in `debugging-testing`, and the desktop/web smoke recipe lives in `modhub-qa`. Release preflight checks desktop and Windows metadata at version `0.9.0`, builds a temporary executable and exercises its web startup.
 - The instance detail view now exposes version/loader management through the existing installer wizard, including version verification and activation. Creating a profile opens this setup screen, and Play routes unprepared profiles there instead of attempting launch.
 - Install progress now syncs from the backend queue in desktop and web modes. Revision guards prevent delayed queue reads from restoring completed installs; cancel errors and completion states are surfaced.
+- Installed mods now use a compact icon card with readable status and size; the shared ModHub mark is shown in the navigation rail and app chrome. `build/appicon.png`, Windows ICOs and tray icon share one visual, while direct Go builds embed the ICO resource through `scripts/dev/set-exe-icon.ps1`.
 
 ## Verification and next action
 
@@ -21,4 +22,5 @@
 - Windows release preflight passed at `0.9.0`: toolkit regression tests, full Go tests, `go vet`, frontend build, executable build, and packaged web smoke. The native WebView2 UI was outside this verification run.
 - 2026-12-02: `node scripts/dev/smart-check.mjs --all --quiet` passed toolkit validation/regression tests, all Go tests, and the frontend TypeScript/Vite build after the instance version management and install-state changes. Native WebView2 UI smoke remains to be done.
 - 2026-12-02: `node scripts/dev/release-preflight.mjs --version 0.9.0` passed version metadata, full checks, Windows executable build, and packaged web smoke (health, SQLite schema, embedded frontend). Native WebView2 UI smoke remains separate.
+- 2026-12-02: Profile mod-card typecheck and production frontend build passed. Built a temporary Windows executable and verified the resource script embeds all seven icon sizes. Full Go tests were attempted but this sandbox reported unavailable DPAPI and a subprocess shutdown failure; `go test .` compiled the desktop package successfully.
 - For the next release, run `node scripts/dev/release-preflight.mjs --version <version>` and verify the affected UI flow in WebView2 using a temporary data directory.

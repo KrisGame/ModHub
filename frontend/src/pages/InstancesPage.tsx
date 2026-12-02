@@ -1212,8 +1212,8 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
             )}
 
             {(mods || []).length > 0 && (
-              <div style={{ display: "flex", gap: "8px", alignItems: "center", marginBottom: "8px" }}>
-                <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", cursor: "pointer", userSelect: "none" }}>
+              <div className="mh-mod-list-toolbar">
+                <label className="mh-mod-select-all">
                   <input
                     type="checkbox"
                     checked={filteredMods.length > 0 && selectedMods.size === filteredMods.length}
@@ -1235,46 +1235,48 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
               </div>
             )}
 
-            {(mods || []).length > 0 ? (
+            {filteredMods.length > 0 ? (
               <div className="mh-dl-list">
                 {filteredMods.map((mod) => {
                   const upd = modUpdates[mod.filename];
                   const hasUpd = upd?.has_update && upd.new_download_url;
                   const isUpdating = busyUpdatingMods.has(mod.filename);
                   return (
-                    <div key={mod.filename} className="mh-saved-row" style={{ alignItems: "center" }}>
-                      <div style={{ display: "flex", alignItems: "center", marginRight: 8 }}>
+                    <article key={mod.filename} className={`mh-installed-mod-row${mod.enabled ? "" : " is-disabled"}`}>
+                      <label className="mh-installed-mod-select">
                         <input
                           type="checkbox"
                           checked={selectedMods.has(mod.filename)}
                           onChange={() => toggleModSelected(mod.filename)}
                           aria-label={`Выбрать ${mod.filename}`}
                         />
-                      </div>
-                      <div className="mh-saved-info">
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                          <span className="mh-saved-name mono-num">{mod.filename.replace(/\.jar(?:\.disabled)?$/i, "")}</span>
+                      </label>
+                      <span className="mh-installed-mod-icon" aria-hidden="true">
+                        <svg viewBox="0 0 32 32" fill="none">
+                          <path d="m16 3 12 6.7v12.6L16 29 4 22.3V9.7L16 3Z" fill="currentColor" fillOpacity=".12" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+                          <path d="M16 3v13m0 0 12-6.3M16 16 4 9.7m12 6.3v13" stroke="currentColor" strokeWidth="1.55" strokeLinejoin="round" />
+                          <rect x="11.5" y="10.8" width="9" height="10.5" rx="1" fill="currentColor" fillOpacity=".19" stroke="currentColor" strokeWidth="1.4" />
+                          <path d="M14 13.5h4m-4 3h4m-4 3h2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+                        </svg>
+                      </span>
+                      <div className="mh-installed-mod-info">
+                        <div className="mh-installed-mod-title-line">
+                          <span className="mh-saved-name mono-num" title={mod.filename}>{mod.filename.replace(/\.jar(?:\.disabled)?$/i, "")}</span>
                           {hasUpd && (
-                            <span
-                              style={{
-                                background: "rgba(16, 185, 129, 0.15)",
-                                color: "#10b981",
-                                border: "1px solid rgba(16, 185, 129, 0.3)",
-                                borderRadius: "4px",
-                                padding: "1px 6px",
-                                fontSize: "11px",
-                                fontWeight: 600,
-                              }}
-                            >
-                              Доступно: {upd.new_version_number || "новое"}
+                            <span className="mh-installed-mod-update">
+                              Обновление {upd.new_version_number || "доступно"}
                             </span>
                           )}
                         </div>
-                        <span className="mh-saved-meta mono-num">
-                          {formatBytes(mod.size)} • {mod.enabled ? "Активен" : "Отключён"} • <span title={mod.filename}>{mod.filename}</span>
-                        </span>
+                        <div className="mh-installed-mod-meta">
+                          <span className="mh-installed-mod-format">JAR</span>
+                          <span>{formatBytes(mod.size)}</span>
+                          <span className={`mh-installed-mod-state${mod.enabled ? " is-enabled" : " is-disabled"}`}>
+                            <span aria-hidden="true" />{mod.enabled ? "Включён" : "Отключён"}
+                          </span>
+                        </div>
                       </div>
-                      <div className="mh-placeholder-actions">
+                      <div className="mh-installed-mod-actions">
                         {hasUpd && (
                           <button
                             type="button"
@@ -1305,9 +1307,13 @@ export const InstancesPage: React.FC<InstancesPageProps> = ({
                           Удалить
                         </button>
                       </div>
-                    </div>
+                    </article>
                   );
                 })}
+              </div>
+            ) : (mods || []).length > 0 ? (
+              <div className="mh-panel-empty">
+                По запросу «{modsSearch}» ничего не найдено. Измените запрос или очистите поиск.
               </div>
             ) : (
               <div className="mh-panel-empty">

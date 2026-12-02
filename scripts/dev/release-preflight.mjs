@@ -107,6 +107,10 @@ async function run() {
       env: { ...process.env, CGO_ENABLED: "0" },
       stdio: "inherit",
     });
+    execFileSync("powershell.exe", [
+      "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(ROOT_DIR, "scripts", "dev", "set-exe-icon.ps1"),
+      "-Executable", exe, "-Icon", path.join(backend, "build", "windows", "icon.ico"),
+    ], { cwd: ROOT_DIR, stdio: "inherit" });
     console.log("[PASS] Windows executable build");
     await smokeWeb(exe, temp);
   } finally {
