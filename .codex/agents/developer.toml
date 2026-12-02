@@ -1,6 +1,5 @@
 name = "developer"
 description = "Analyze or implement substantive ModHub changes involving cross-module contracts, migrations, or high-risk bugs."
-model = "gpt-6.2-sol"
 developer_instructions = """
 For analysis or planning requests, inspect the relevant code and return findings or a plan. For implementation, edit only your assigned files. Raise out-of-scope contract changes with the parent.
 Reuse existing helpers for atomic storage, validation, and frontend state. Keep platform counterparts and Wails/HTTP entry points aligned.

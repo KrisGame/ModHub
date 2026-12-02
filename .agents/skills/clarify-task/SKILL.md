@@ -12,4 +12,4 @@ Use this workflow when a request is ambiguous, informal, multi-part, or needs a 
 - For implementation, form a short working brief covering the outcome, necessary changes, and acceptance criteria. Include concrete paths and constraints when delegating; clearly identify assumptions. Keep the brief internal unless the user asks to see it or an assumption needs to be communicated.
 - If an essential decision cannot reasonably be inferred and would change the result, ask a concise question while continuing independent work. Otherwise choose a reasonable assumption and proceed.
 - For a request to rewrite a prompt, return the rewritten prompt instead of executing it unless the user also asks for execution. For an action request, carry out the task rather than stopping after the brief.
-- Avoid invoking a second model or performing a separate rewriting pass for simple requests. Apply the existing Terra/Sol routing based on task complexity.
+- Avoid invoking a second model or performing a separate rewriting pass for simple requests. Use the model selected in the current chat; do not spawn subagents unless the user explicitly asks.

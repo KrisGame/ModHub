@@ -11,4 +11,4 @@
    - Downloads and media fetches validate URLs (`netx/urlsecurity.go`) and enforce size limits (`netx/httpclient.go`). Modpack/ZIP extraction validates paths against Zip Slip traversal (`modpacks/security.go`).
 5. **Codex development workflow**
    - Repository-wide instructions live in `AGENTS.md`. Reusable workflows live in `.agents/skills/` and can be invoked with `$skill-name`. Codex loads custom subagent roles from `.codex/agents/`.
-   - Superseded 2026-12-02: new Codex chats use GPT-6.1 Terra as the coordinator/default for all tasks. Quick and low-risk work stays on Terra; substantive or high-risk work uses the GPT-6.2 Sol `developer` role, with Terra retaining integration and verification ownership.
+   - Use the model selected in the current Codex chat for all tasks; do not spawn subagents or switch models unless explicitly requested.
